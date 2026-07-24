@@ -152,6 +152,10 @@ def create_app(config: Config) -> FastAPI:
     session_token = secrets.token_urlsafe(32)
     auth_required = config.lan_enabled and config.lan_password is not None
 
+    def timing_safe_equals(a: str, b: str) -> bool:
+        # compare_digest raises TypeError on non-ASCII str — encode first
+        return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
     @app.middleware("http")
     async def require_login(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -159,7 +163,7 @@ def create_app(config: Config) -> FastAPI:
         if not auth_required or request.url.path in ("/login", "/api/login"):
             return await call_next(request)
         cookie = request.cookies.get("songhub_session", "")
-        if cookie and secrets.compare_digest(cookie, session_token):
+        if cookie and timing_safe_equals(cookie, session_token):
             return await call_next(request)
         if request.url.path.startswith("/api/"):
             return JSONResponse(status_code=401, content={"detail": "請先登入。"})
@@ -177,10 +181,9 @@ def create_app(config: Config) -> FastAPI:
 
     @app.post("/api/login")
     def login(request: LoginRequest) -> Response:
-        if not auth_required:
+        if not auth_required or config.lan_password is None:
             raise HTTPException(status_code=400, detail="目前不需要登入。")
-        assert config.lan_password is not None
-        if not secrets.compare_digest(request.password, config.lan_password):
+        if not timing_safe_equals(request.password, config.lan_password):
             raise HTTPException(status_code=401, detail="密碼不正確。")  # no lockout by design (#9)
         response = JSONResponse({"ok": True})
         response.set_cookie("songhub_session", session_token, httponly=True, samesite="lax")

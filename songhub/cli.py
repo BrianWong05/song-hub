@@ -18,6 +18,8 @@ def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
 
 
 def local_ip() -> str | None:
+    # ponytail: default-route trick — on VPN/multi-homed machines this can
+    # pick the wrong interface; enumerate interfaces if that ever bites
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect(("192.0.2.1", 80))  # UDP connect sends no packets
@@ -44,7 +46,11 @@ def main(argv: list[str] | None = None) -> None:
     config = Config(data_dir=args.data_dir)
     bind_host = "127.0.0.1"
     if args.lan:
-        password = getpass.getpass("為 LAN 存取設定密碼（直接按 Enter 略過）：")
+        try:
+            password = getpass.getpass("為 LAN 存取設定密碼（直接按 Enter 略過）：")
+        except EOFError:
+            print("無法讀取密碼輸入 — --lan 需要互動式終端機。", flush=True)
+            raise SystemExit(1)
         address = local_ip()
         config = Config(
             data_dir=args.data_dir,

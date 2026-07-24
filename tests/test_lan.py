@@ -58,6 +58,36 @@ def test_restart_invalidates_all_sessions(config):
         assert restarted.get("/api/tracks").status_code == 401
 
 
+def test_chinese_password_logs_in_without_error(config):
+    with lan_client(config, password="囍帖街密碼") as client:
+        wrong = client.post("/api/login", json={"password": "錯的"}, headers=HEADERS)
+        assert wrong.status_code == 401
+        ok = client.post("/api/login", json={"password": "囍帖街密碼"}, headers=HEADERS)
+        assert ok.status_code == 200
+        assert client.get("/api/tracks").status_code == 200
+
+
+def test_cli_lan_wiring(monkeypatch, capsys, tmp_path):
+    from songhub import cli
+
+    captured = {}
+    monkeypatch.setattr(cli, "getpass", type("G", (), {"getpass": staticmethod(lambda prompt: "")}))
+    monkeypatch.setattr(cli.uvicorn, "run",
+                        lambda app, host, port, log_level: captured.update(host=host))
+    monkeypatch.setattr(cli, "create_app", lambda config: captured.update(config=config) or object())
+    monkeypatch.setattr(cli, "local_ip", lambda: "192.168.1.99")
+
+    cli.main(["--lan", "--no-browser", "--port", "0", "--data-dir", str(tmp_path)])
+
+    assert captured["host"] == "0.0.0.0"
+    assert captured["config"].lan_enabled is True
+    assert captured["config"].lan_password is None
+    assert "192.168.1.99" in captured["config"].allowed_hosts
+    output = capsys.readouterr().out
+    assert "任何人都能控制" in output  # the loud passwordless warning
+    assert "http://192.168.1.99:0" in output
+
+
 def test_login_endpoint_refuses_when_not_needed(client):
     response = client.post("/api/login", json={"password": "x"}, headers=HEADERS)
     assert response.status_code == 400
