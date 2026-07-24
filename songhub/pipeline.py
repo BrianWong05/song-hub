@@ -81,6 +81,18 @@ def tag_mp3(mp3: Path, title: str, artist: str, album: str, art: bytes | None) -
     tags.save(mp3, v2_version=3, v1=0)
 
 
+def probe_duration(mp3: Path) -> int | None:
+    result = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(mp3)],
+        capture_output=True, text=True,
+    )
+    try:
+        return round(float(result.stdout.strip()))
+    except ValueError:
+        return None
+
+
 def read_embedded_art(mp3: Path) -> tuple[bytes, str] | None:
     try:
         tags = ID3(mp3)

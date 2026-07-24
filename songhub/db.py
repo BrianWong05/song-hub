@@ -37,6 +37,20 @@ MIGRATIONS: list[list[str]] = [
     [
         "ALTER TABLE tracks ADD COLUMN lyrics_status TEXT NOT NULL DEFAULT 'missing'",
     ],
+    # v5 — Lyrics Candidates with provenance
+    [
+        """CREATE TABLE lyrics_candidates (
+            id INTEGER PRIMARY KEY,
+            track_id INTEGER NOT NULL REFERENCES tracks(id),
+            source_type TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            synchronized INTEGER NOT NULL,
+            original_text TEXT NOT NULL,
+            display_text TEXT NOT NULL,
+            converted INTEGER NOT NULL,
+            retrieved_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -134,7 +148,30 @@ def get_track(connection: sqlite3.Connection, track_id: int) -> dict[str, Any] |
 
 
 def delete_track(connection: sqlite3.Connection, track_id: int) -> None:
+    connection.execute("DELETE FROM lyrics_candidates WHERE track_id = ?", (track_id,))
     connection.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
+
+
+def replace_lyrics_candidates(connection: sqlite3.Connection, track_id: int,
+                              candidates: list[dict[str, Any]]) -> None:
+    connection.execute("DELETE FROM lyrics_candidates WHERE track_id = ?", (track_id,))
+    for candidate in candidates:
+        connection.execute(
+            """INSERT INTO lyrics_candidates
+               (track_id, source_type, source_id, synchronized, original_text, display_text, converted)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (track_id, candidate["source_type"], candidate["source_id"],
+             int(candidate["synchronized"]), candidate["original_text"],
+             candidate["display_text"], int(candidate["converted"])),
+        )
+
+
+def list_lyrics_candidates(connection: sqlite3.Connection, track_id: int) -> list[dict[str, Any]]:
+    rows = connection.execute(
+        "SELECT * FROM lyrics_candidates WHERE track_id = ? ORDER BY id", (track_id,)
+    ).fetchall()
+    return [dict(row) | {"synchronized": bool(row["synchronized"]), "converted": bool(row["converted"])}
+            for row in rows]
 
 
 def mark_running_jobs_interrupted(connection: sqlite3.Connection) -> None:

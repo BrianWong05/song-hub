@@ -17,6 +17,7 @@ from songhub.events import Broadcaster
 from songhub.filenames import safe_component, stem, unique_path
 from songhub.metadata import prefill, titles_look_similar
 from songhub.pipeline import read_embedded_art, tag_mp3
+from songhub.resolver import LyricsCatalog
 from songhub.preflight import check_ffmpeg
 from songhub.security import add_security_middleware
 from songhub.worker import Worker
@@ -68,6 +69,7 @@ class Config:
     source_provider: SourceProvider | None = None
     retry_backoff_seconds: tuple[float, ...] = (10.0, 60.0)
     start_worker: bool = True
+    lyrics_client: "LyricsCatalog | None" = None
 
     @property
     def library_dir(self) -> Path:
@@ -193,6 +195,17 @@ def create_app(config: Config) -> FastAPI:
     def tracks() -> dict[str, object]:
         with db.connect(config.db_path) as connection:
             return {"tracks": db.list_tracks(connection)}
+
+    @app.get("/api/tracks/{track_id}/lyrics")
+    def track_lyrics(track_id: int) -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            track = db.get_track(connection, track_id)
+            if track is None:
+                raise HTTPException(status_code=404, detail="找不到這個曲目。")
+            return {
+                "lyrics_status": track["lyrics_status"],
+                "candidates": db.list_lyrics_candidates(connection, track_id),
+            }
 
     @app.get("/api/tracks/{track_id}/art")
     def track_art(track_id: int) -> Response:

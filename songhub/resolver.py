@@ -1,0 +1,89 @@
+"""Lyrics Candidate acquisition — the pre-verification half of the Lyrics Resolver.
+
+Source priority per #10: creator captions from the selected video, then LRCLIB
+exact lookup, then LRCLIB search as candidates only. Every failure falls through;
+the caller decides what a resolution without a verifier means.
+"""
+
+from typing import Any, Protocol
+
+from songhub.lrclib import LrclibRecord, LrclibUnavailable
+from songhub.lyrics import LyricsLine, parse_lrc, parse_vtt
+from songhub.normalize import is_non_lyric_cue, to_traditional
+from songhub.source import SourceProvider
+
+SEARCH_CANDIDATE_LIMIT = 3
+
+
+class LyricsCatalog(Protocol):
+    def get_exact(self, artist: str, title: str, album: str, duration: int) -> LrclibRecord | None: ...
+
+    def search(self, artist: str, title: str) -> list[LrclibRecord]: ...
+
+
+def _candidate(source_type: str, source_id: str, original_text: str,
+               lines: list[LyricsLine], synchronized: bool) -> dict[str, Any]:
+    lyric_lines = [line for line in lines if not is_non_lyric_cue(line.text)]
+    joined = "\n".join(line.text for line in lyric_lines)
+    display = to_traditional(joined)
+    return {
+        "source_type": source_type,
+        "source_id": source_id,
+        "synchronized": synchronized,
+        "original_text": original_text,
+        "display_text": display,
+        "converted": display != joined,
+    }
+
+
+def _from_record(record: LrclibRecord, source_type: str) -> dict[str, Any] | None:
+    if record.synced_lyrics:
+        lines = parse_lrc(record.synced_lyrics)
+        if lines:
+            return _candidate(source_type, f"lrclib:{record.id}", record.synced_lyrics, lines, True)
+    if record.plain_lyrics:
+        lines = [LyricsLine(None, text) for text in record.plain_lyrics.splitlines() if text.strip()]
+        return _candidate(source_type, f"lrclib:{record.id}", record.plain_lyrics, lines, False)
+    return None
+
+
+def resolve_candidates(video_id: str, artist: str, title: str, album: str,
+                       duration: int | None, source: SourceProvider,
+                       catalog: LyricsCatalog) -> tuple[str, list[dict[str, Any]]]:
+    """Returns (resolution, candidates). Without a verifier (#21), the best a
+    synchronized candidate can reach is needs_review — never verified."""
+    candidates: list[dict[str, Any]] = []
+
+    try:
+        captions = source.fetch_captions(video_id)
+    except Exception:
+        captions = None
+    if captions is not None:
+        raw, language = captions
+        lines = [line for line in parse_vtt(raw) if line.time_seconds is not None]
+        candidate = _candidate("captions", f"captions:{language}", raw, lines, True)
+        if candidate["display_text"]:
+            candidates.append(candidate)
+
+    if not any(c["synchronized"] for c in candidates) and duration is not None:
+        try:
+            record = catalog.get_exact(artist, title, album, duration)
+        except LrclibUnavailable:
+            record = None
+        if record is not None:
+            exact = _from_record(record, "lrclib_get")
+            if exact is not None:
+                candidates.append(exact)
+
+    if not any(c["synchronized"] for c in candidates):
+        try:
+            records = catalog.search(artist, title)
+        except LrclibUnavailable:
+            records = []
+        for record in records[:SEARCH_CANDIDATE_LIMIT]:
+            found = _from_record(record, "lrclib_search")
+            if found is not None and found["synchronized"]:
+                candidates.append(found)
+
+    resolution = "needs_review" if any(c["synchronized"] for c in candidates) else "missing"
+    return resolution, candidates

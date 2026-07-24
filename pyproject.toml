@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn>=0.30",
     "yt-dlp>=2026.1.1",
     "mutagen>=1.47",
+    "opencc>=1.4.1",
 ]
 
 [project.scripts]

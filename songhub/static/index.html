@@ -204,7 +204,8 @@ el("confirm-download").addEventListener("click", async () => {
 
 const STAGE_LABELS = {
   checking: "檢查來源", fetching: "下載中", converting: "轉檔中",
-  tagging: "寫入標籤", finishing: "完成中", retry_wait: "稍候自動重試",
+  tagging: "寫入標籤", finishing: "完成中", lyrics: "搜尋歌詞",
+  retry_wait: "稍候自動重試",
 };
 const STATUS_LABELS = { queued: "排隊中", running: "處理中", done: "完成", failed: "失敗", interrupted: "已中斷" };
 
@@ -287,6 +288,11 @@ function renderTrack(track) {
   const badge = document.createElement("span");
   badge.className = "badge " + (track.lyrics_status === "verified" ? "owned" : "long");
   badge.textContent = LYRICS_LABELS[track.lyrics_status] || track.lyrics_status;
+  if (track.lyrics_status !== "missing") {
+    badge.style.cursor = "pointer";
+    badge.title = "查看歌詞";
+    badge.addEventListener("click", () => toggleLyrics(item, track));
+  }
   title.append(" ", badge);
   const meta = document.createElement("div");
   meta.className = "muted";
@@ -298,6 +304,35 @@ function renderTrack(track) {
   editButton.addEventListener("click", () => openTrackEditor(item, track));
   item.append(img, info, editButton);
   return item;
+}
+
+async function toggleLyrics(item, track) {
+  const existing = item.querySelector(".lyrics-preview");
+  if (existing) { existing.remove(); return; }
+  const payload = await (await fetch(`/api/tracks/${track.id}/lyrics`)).json();
+  const box = document.createElement("div");
+  box.className = "lyrics-preview";
+  box.style.cssText = "flex-basis:100%;order:9";
+  for (const candidate of payload.candidates) {
+    const head = document.createElement("div");
+    head.className = "muted";
+    head.textContent = `來源：${candidate.source_type}（${candidate.source_id}）` +
+      (candidate.converted ? "，已轉換為繁體，原文如下" : "");
+    const text = document.createElement("pre");
+    text.textContent = candidate.display_text;
+    box.append(head, text);
+    if (candidate.converted) {
+      const original = document.createElement("pre");
+      original.className = "muted";
+      original.textContent = candidate.original_text;
+      box.append(original);
+    }
+  }
+  if (!payload.candidates.length) {
+    box.textContent = "沒有已取得的歌詞候選。";
+  }
+  item.style.flexWrap = "wrap";
+  item.append(box);
 }
 
 function openTrackEditor(item, track) {

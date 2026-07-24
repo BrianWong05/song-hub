@@ -65,6 +65,8 @@ class SourceProvider(Protocol):
 
     def fetch_thumbnail(self, video_id: str) -> bytes | None: ...
 
+    def fetch_captions(self, video_id: str) -> tuple[str, str] | None: ...
+
 
 INELIGIBLE_REASONS = {
     "private": "私人影片，不在支援範圍",
@@ -168,3 +170,26 @@ class YtDlpProvider:
                 return bytes(response.read())
         except Exception:
             return None
+
+    CAPTION_LANGS = ("yue", "yue-HK", "zh-Hant", "zh-HK", "zh-TW", "zh")
+
+    def fetch_captions(self, video_id: str) -> tuple[str, str] | None:
+        """Creator-provided captions only (#10) — automatic captions are excluded."""
+        from urllib.request import urlopen
+
+        from yt_dlp import YoutubeDL
+
+        try:
+            with YoutubeDL(self._options()) as ydl:
+                info = ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=False)
+            subtitles = (info or {}).get("subtitles") or {}
+            for language in self.CAPTION_LANGS:
+                formats = subtitles.get(language)
+                if not formats:
+                    continue
+                chosen = next((f for f in formats if f.get("ext") == "vtt"), formats[0])
+                with urlopen(chosen["url"], timeout=15) as response:
+                    return response.read().decode("utf-8"), language
+        except Exception:
+            return None
+        return None

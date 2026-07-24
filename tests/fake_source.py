@@ -25,6 +25,7 @@ class FakeSourceProvider:
         self.audio_file = audio_file
         self.thumb_bytes = thumb_bytes
         self.fetch_error: Exception | None = None
+        self.captions: tuple[str, str] | None = None
 
     def search(self, query: str) -> list[SearchResult]:
         return list(self.videos.values())
@@ -47,3 +48,6 @@ class FakeSourceProvider:
 
     def fetch_thumbnail(self, video_id: str) -> bytes | None:
         return self.thumb_bytes
+
+    def fetch_captions(self, video_id: str) -> tuple[str, str] | None:
+        return self.captions

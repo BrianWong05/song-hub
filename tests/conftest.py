@@ -34,6 +34,16 @@ def source(request, fixture_audio, fixture_thumb):
     return FakeSourceProvider(getattr(request, "param", None), audio_file=fixture_audio, thumb_bytes=fixture_thumb)
 
 
+class OfflineCatalog:
+    """Default lyrics catalog for tests: finds nothing, touches no network."""
+
+    def get_exact(self, artist, title, album, duration):
+        return None
+
+    def search(self, artist, title):
+        return []
+
+
 @pytest.fixture
 def config(tmp_path, source):
     return Config(
@@ -41,6 +51,7 @@ def config(tmp_path, source):
         source_provider=source,
         retry_backoff_seconds=(0.01, 0.01),
         start_worker=False,
+        lyrics_client=OfflineCatalog(),
     )
 
 

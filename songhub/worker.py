@@ -2,9 +2,13 @@ import asyncio
 import threading
 from typing import TYPE_CHECKING, Any
 
+from pathlib import Path
+
 from songhub import db
 from songhub.events import Broadcaster
-from songhub.pipeline import JobFailure, WorkerCancelled, run_job
+from songhub.lrclib import LrclibClient
+from songhub.pipeline import JobFailure, WorkerCancelled, probe_duration, run_job
+from songhub.resolver import resolve_candidates
 from songhub.source import SourceProvider
 
 if TYPE_CHECKING:
@@ -39,6 +43,24 @@ class Worker:
                 continue
             await self._process(job)
 
+    def _resolve_lyrics(self, job: dict[str, Any], track_id: int, mp3: Path, report: Any) -> None:
+        """Lyrics acquisition never fails the Download Job (#19 AC2)."""
+        try:
+            report(stage="lyrics")
+            duration = probe_duration(mp3)
+            catalog = self.config.lyrics_client or LrclibClient()
+            resolution, candidates = resolve_candidates(
+                job["video_id"], job["artist"], job["title"], job["album"],
+                duration, self.source, catalog,
+            )
+        except WorkerCancelled:
+            raise
+        except Exception:
+            resolution, candidates = "missing", []
+        with db.connect(self.config.db_path) as connection:
+            db.replace_lyrics_candidates(connection, track_id, candidates)
+            db.update_track(connection, track_id, lyrics_status=resolution)
+
     def _claim_next(self) -> dict[str, Any] | None:
         with db.connect(self.config.db_path) as connection:
             job = db.next_queued_job(connection)
@@ -71,15 +93,18 @@ class Worker:
         attempt = 0
         while True:
             try:
+                reporter = self._reporter(job["id"])
                 final = await asyncio.to_thread(
-                    run_job, self.config, self.source, job, self._reporter(job["id"])
+                    run_job, self.config, self.source, job, reporter
                 )
                 relative = final.relative_to(self.config.data_dir).as_posix()
                 with db.connect(self.config.db_path) as connection:
-                    db.insert_track(
+                    track = db.insert_track(
                         connection, job["video_id"], job["title"], job["artist"], job["album"],
                         path=relative,
                     )
+                await asyncio.to_thread(self._resolve_lyrics, job, track["id"], final, reporter)
+                with db.connect(self.config.db_path) as connection:
                     db.update_job(
                         connection, job["id"], status="done", stage=None,
                         attempts=attempt + 1, category=None, detail=None, error_output=None,
