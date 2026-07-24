@@ -105,6 +105,9 @@ function refreshStatus() {
   fetch("/api/status").then(r => r.json()).then(status => {
     const badge = el("ffmpeg-status");
     const stt = "語音辨識 " + (STT_LABELS[status.stt.status] || status.stt.status);
+    badge.title = status.stt.detail
+      ? status.stt.detail + "（如未安裝語音元件，請執行 uv sync --extra stt)"
+      : "";
     if (status.ffmpeg.present) {
       badge.textContent = "ffmpeg 已就緒 · " + stt;
     } else {

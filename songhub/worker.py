@@ -9,7 +9,7 @@ from songhub.lrclib import LrclibClient
 from songhub.pipeline import JobFailure, WorkerCancelled, probe_duration, run_job
 from songhub.resolver import resolve_candidates
 from songhub.source import SourceProvider
-from songhub.speech import SpeechAligner, gather_evidence
+from songhub.speech import Aligner, gather_evidence
 
 if TYPE_CHECKING:
     from songhub.app import Config
@@ -19,7 +19,7 @@ class Worker:
     """Sequential in-process Download Job worker."""
 
     def __init__(self, config: "Config", source: SourceProvider, broadcaster: Broadcaster,
-                 aligner: SpeechAligner | None = None) -> None:
+                 aligner: Aligner | None = None) -> None:
         self.config = config
         self.source = source
         self.broadcaster = broadcaster

@@ -26,6 +26,10 @@ def main():
     if mode == "dead":
         sys.exit(1)
 
+    if mode == "fatal":
+        emit({"event": "fatal", "message": "ModuleNotFoundError: No module named 'funasr'"})
+        sys.exit(1)
+
     if mode == "crash_once" and statefile is not None and not statefile.exists():
         statefile.write_text("crashed")
         emit({"event": "ready", "model": "fake-stt"})

@@ -77,6 +77,7 @@ class SpeechAligner:
         self.restart_backoffs = restart_backoffs
         self.status = "starting"
         self.model: str | None = None
+        self.last_error: str | None = None
         self._proc: subprocess.Popen[str] | None = None
         self._responses: queue.Queue[dict[str, Any]] = queue.Queue()
         self._request_ids = itertools.count(1)
@@ -104,10 +105,12 @@ class SpeechAligner:
             consecutive_failures = 0 if became_ready else consecutive_failures + 1
             if consecutive_failures > len(self.restart_backoffs):
                 self.status = "unavailable"
+                print(f"語音辨識無法使用：{self.last_error or '啟動失敗'}（如未安裝語音元件，請執行 uv sync --extra stt）")
                 return
             self.status = "restarting"
             index = min(max(consecutive_failures - 1, 0), len(self.restart_backoffs) - 1)
-            time.sleep(self.restart_backoffs[index])
+            if self._stop.wait(self.restart_backoffs[index]):
+                return
 
     def _run_worker_once(self) -> bool:
         became_ready = False
@@ -128,6 +131,8 @@ class SpeechAligner:
                 became_ready = True
                 self.model = message.get("model")
                 self.status = "ready"
+            elif message.get("event") == "fatal":
+                self.last_error = str(message.get("message"))
             else:
                 self._responses.put(message)
         # EOF — the worker died; unblock any waiting analyze
@@ -167,6 +172,9 @@ class SpeechAligner:
                     return None
                 if message.get("event") == "worker_died":
                     return None
+                # note: a caller that spent its whole deadline queued on the
+                # lock would kill a healthy worker here — harmless while the
+                # sequential Download Job worker is the only caller
                 if message.get("id") != request_id:
                     continue  # stale response from a timed-out request
                 if message.get("event") == "result":

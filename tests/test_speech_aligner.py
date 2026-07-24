@@ -69,6 +69,12 @@ def test_worker_that_never_starts_becomes_unavailable(aligner):
     assert speech.analyze(Path("/tmp/fake.wav"), timeout=1.0) is None
 
 
+def test_fatal_reason_is_captured_for_visible_status(aligner):
+    speech = aligner("fatal")
+    wait_status(speech, "unavailable")
+    assert "funasr" in (speech.last_error or "")
+
+
 def test_prepare_audio_produces_mono_16k_wav(fixture_audio, tmp_path):
     import json as jsonlib
     import subprocess

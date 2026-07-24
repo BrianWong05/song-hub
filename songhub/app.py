@@ -20,7 +20,7 @@ from songhub.pipeline import read_embedded_art, tag_mp3
 from songhub.preflight import check_ffmpeg
 from songhub.resolver import LyricsCatalog
 from songhub.security import add_security_middleware
-from songhub.speech import SpeechAligner
+from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner
 from songhub.source import (
     SearchResult,
     SourceProvider,
@@ -73,7 +73,7 @@ class Config:
     lyrics_catalog: "LyricsCatalog | None" = None
     stt_enabled: bool = True
     stt_worker_cmd: list[str] | None = None
-    stt_timeout: float = 60.0
+    stt_timeout: float = ANALYSIS_TIMEOUT_SECONDS
     stt_restart_backoffs: tuple[float, ...] = (1.0, 5.0, 30.0)
 
     @property
@@ -157,6 +157,7 @@ def create_app(config: Config) -> FastAPI:
             "stt": {
                 "status": aligner.status if config.stt_enabled else "off",
                 "model": aligner.model,
+                "detail": aligner.last_error,
             },
         }
 

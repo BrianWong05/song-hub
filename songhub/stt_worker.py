@@ -41,6 +41,7 @@ def main() -> None:
             model=MODEL_NAME,
             vad_model="fsmn-vad",
             vad_kwargs={"max_single_segment_time": 30000},
+            device="cpu",  # pinned CPU worker per #12
             disable_update=True,
         )
     except Exception as error:
