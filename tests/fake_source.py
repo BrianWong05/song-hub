@@ -36,7 +36,10 @@ class FakeSourceProvider:
         except KeyError:
             raise VideoNotFound(video_id)
 
+    fetch_calls = 0
+
     def fetch_audio(self, video_id: str, dest_dir: Path, on_progress) -> Path:
+        self.fetch_calls += 1
         if self.fetch_error is not None:
             raise self.fetch_error
         on_progress(0.0, None)

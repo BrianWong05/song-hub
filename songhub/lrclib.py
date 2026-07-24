@@ -64,7 +64,10 @@ class LrclibClient:
             except Exception as error:
                 raise LrclibUnavailable(repr(error)) from error
             if status == 429 and not retried:
-                retry_after = min(float(headers.get("Retry-After", 5) or 5), RETRY_AFTER_CAP)
+                try:
+                    retry_after = min(float(headers.get("Retry-After", 5) or 5), RETRY_AFTER_CAP)
+                except ValueError:  # HTTP-date form of Retry-After
+                    retry_after = 5.0
                 self.sleep(retry_after)
                 retried = True
                 continue

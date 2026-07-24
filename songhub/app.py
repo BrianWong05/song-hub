@@ -17,10 +17,9 @@ from songhub.events import Broadcaster
 from songhub.filenames import safe_component, stem, unique_path
 from songhub.metadata import prefill, titles_look_similar
 from songhub.pipeline import read_embedded_art, tag_mp3
-from songhub.resolver import LyricsCatalog
 from songhub.preflight import check_ffmpeg
+from songhub.resolver import LyricsCatalog
 from songhub.security import add_security_middleware
-from songhub.worker import Worker
 from songhub.source import (
     SearchResult,
     SourceProvider,
@@ -31,6 +30,7 @@ from songhub.source import (
     is_long_video,
 )
 from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
+from songhub.worker import Worker
 
 VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
 SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
@@ -69,7 +69,7 @@ class Config:
     source_provider: SourceProvider | None = None
     retry_backoff_seconds: tuple[float, ...] = (10.0, 60.0)
     start_worker: bool = True
-    lyrics_client: "LyricsCatalog | None" = None
+    lyrics_catalog: "LyricsCatalog | None" = None
 
     @property
     def library_dir(self) -> Path:

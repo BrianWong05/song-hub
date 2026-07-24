@@ -288,11 +288,9 @@ function renderTrack(track) {
   const badge = document.createElement("span");
   badge.className = "badge " + (track.lyrics_status === "verified" ? "owned" : "long");
   badge.textContent = LYRICS_LABELS[track.lyrics_status] || track.lyrics_status;
-  if (track.lyrics_status !== "missing") {
-    badge.style.cursor = "pointer";
-    badge.title = "查看歌詞";
-    badge.addEventListener("click", () => toggleLyrics(item, track));
-  }
+  badge.style.cursor = "pointer";
+  badge.title = "查看歌詞";
+  badge.addEventListener("click", () => toggleLyrics(item, track));
   title.append(" ", badge);
   const meta = document.createElement("div");
   meta.className = "muted";

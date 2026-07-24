@@ -92,7 +92,7 @@ def is_long_video(result: SearchResult) -> bool:
 
 class YtDlpProvider:
     def _options(self) -> dict[str, Any]:
-        return {"quiet": True, "no_warnings": True}
+        return {"quiet": True, "no_warnings": True, "socket_timeout": 15}
 
     def _entry(self, info: dict[str, Any]) -> SearchResult:
         thumbnails = info.get("thumbnails") or []
@@ -171,8 +171,6 @@ class YtDlpProvider:
         except Exception:
             return None
 
-    CAPTION_LANGS = ("yue", "yue-HK", "zh-Hant", "zh-HK", "zh-TW", "zh")
-
     def fetch_captions(self, video_id: str) -> tuple[str, str] | None:
         """Creator-provided captions only (#10) — automatic captions are excluded."""
         from urllib.request import urlopen
@@ -182,14 +180,27 @@ class YtDlpProvider:
         try:
             with YoutubeDL(self._options()) as ydl:
                 info = ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=False)
-            subtitles = (info or {}).get("subtitles") or {}
-            for language in self.CAPTION_LANGS:
-                formats = subtitles.get(language)
-                if not formats:
-                    continue
-                chosen = next((f for f in formats if f.get("ext") == "vtt"), formats[0])
-                with urlopen(chosen["url"], timeout=15) as response:
-                    return response.read().decode("utf-8"), language
+            picked = pick_caption_track((info or {}).get("subtitles") or {})
+            if picked is None:
+                return None
+            language, track_format = picked
+            with urlopen(track_format["url"], timeout=15) as response:
+                return response.read().decode("utf-8"), language
         except Exception:
             return None
-        return None
+
+
+CAPTION_LANGS = ("yue", "yue-HK", "zh-Hant", "zh-HK", "zh-TW", "zh")
+
+
+def pick_caption_track(subtitles: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """Choose the creator caption track: Cantonese/Traditional-first, VTT preferred.
+
+    Takes the yt-dlp `subtitles` mapping only — never `automatic_captions`."""
+    for language in CAPTION_LANGS:
+        formats = subtitles.get(language)
+        if not formats:
+            continue
+        chosen = next((f for f in formats if f.get("ext") == "vtt"), formats[0])
+        return language, chosen
+    return None

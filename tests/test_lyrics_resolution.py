@@ -30,7 +30,8 @@ def finished_track(client):
 
 def test_creator_captions_win_and_cues_are_filtered(config, source, worker_client):
     source.captions = (CAPTIONS_VTT, "yue")
-    config.lyrics_client = LrclibClient(http_get=Transport([]))  # must never be called
+    # exact lookup still runs (alternatives for #22's review); here it misses
+    config.lyrics_catalog = LrclibClient(http_get=Transport([(404, {}, "")]))
 
     track = finished_track(worker_client)
     assert track["lyrics_status"] == "needs_review"
@@ -46,7 +47,7 @@ def test_creator_captions_win_and_cues_are_filtered(config, source, worker_clien
 
 def test_lrclib_exact_is_queried_with_probed_duration(config, source, worker_client):
     transport = Transport([(200, {}, json.dumps(GET_RESPONSE))])
-    config.lyrics_client = LrclibClient(http_get=transport)
+    config.lyrics_catalog = LrclibClient(http_get=transport)
 
     track = finished_track(worker_client)
     assert track["lyrics_status"] == "needs_review"
@@ -61,7 +62,7 @@ def test_lrclib_exact_is_queried_with_probed_duration(config, source, worker_cli
 
 def test_simplified_source_converts_for_display_and_keeps_original(config, source, worker_client):
     simplified = GET_RESPONSE | {"syncedLyrics": "[00:10.00]城市灯光在窗边慢慢退后"}
-    config.lyrics_client = LrclibClient(http_get=Transport([(200, {}, json.dumps(simplified))]))
+    config.lyrics_catalog = LrclibClient(http_get=Transport([(200, {}, json.dumps(simplified))]))
 
     track = finished_track(worker_client)
     candidate = lyrics_of(worker_client, track["id"])["candidates"][0]
@@ -75,7 +76,7 @@ def test_search_results_enter_as_candidates_never_verified(config, source, worke
         (404, {}, ""),  # exact miss
         (200, {}, json.dumps([GET_RESPONSE | {"id": 7}])),
     ]
-    config.lyrics_client = LrclibClient(http_get=Transport(responses))
+    config.lyrics_catalog = LrclibClient(http_get=Transport(responses))
 
     track = finished_track(worker_client)
     assert track["lyrics_status"] == "needs_review"  # candidates only — never auto-verified
@@ -85,11 +86,31 @@ def test_search_results_enter_as_candidates_never_verified(config, source, worke
 
 
 def test_total_lyrics_failure_resolves_missing_and_job_still_done(config, source, worker_client):
-    config.lyrics_client = LrclibClient(http_get=Transport([TimeoutError(), TimeoutError()]))
+    config.lyrics_catalog = LrclibClient(http_get=Transport([TimeoutError(), TimeoutError()]))
 
     track = finished_track(worker_client)
     assert track["lyrics_status"] == "missing"
     assert lyrics_of(worker_client, track["id"])["candidates"] == []
+
+
+def test_resume_after_lyrics_interruption_preserves_the_mp3(config, source):
+    """A job interrupted during the lyrics stage must not re-download or duplicate."""
+    from songhub import db
+    from tests.conftest import start_worker_client
+    from tests.test_library import seed_track_with_file
+
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    db.init_db(config.db_path)
+    seed_track_with_file(config)  # the MP3 already landed in a prior run
+    with db.connect(config.db_path) as connection:
+        job = db.insert_job(connection, "dQw4w9WgXcQ", "喜帖街", "謝安琪", "")
+        db.update_job(connection, job["id"], status="interrupted")
+
+    with start_worker_client(config) as client:
+        assert client.post(f"/api/jobs/{job['id']}/retry", headers={"X-SongHub": "1"}).status_code == 200
+        assert wait_for_job(client, job["id"])["status"] == "done"
+        assert source.fetch_calls == 0  # no re-download
+        assert len(client.get("/api/tracks").json()["tracks"]) == 1
 
 
 def test_resolver_crash_never_fails_the_download_job(config, source, worker_client):
@@ -100,6 +121,6 @@ def test_resolver_crash_never_fails_the_download_job(config, source, worker_clie
         def search(self, *args):
             raise RuntimeError("boom")
 
-    config.lyrics_client = Broken()
+    config.lyrics_catalog = Broken()
     track = finished_track(worker_client)
     assert track["lyrics_status"] == "missing"

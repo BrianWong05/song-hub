@@ -51,7 +51,7 @@ def config(tmp_path, source):
         source_provider=source,
         retry_backoff_seconds=(0.01, 0.01),
         start_worker=False,
-        lyrics_client=OfflineCatalog(),
+        lyrics_catalog=OfflineCatalog(),
     )
 
 

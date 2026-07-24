@@ -65,7 +65,9 @@ def resolve_candidates(video_id: str, artist: str, title: str, album: str,
         if candidate["display_text"]:
             candidates.append(candidate)
 
-    if not any(c["synchronized"] for c in candidates) and duration is not None:
+    # LRCLIB exact is queried even when captions succeeded — the review page
+    # (#22) offers choose-another-candidate, so alternatives are worth one call
+    if duration is not None:
         try:
             record = catalog.get_exact(artist, title, album, duration)
         except LrclibUnavailable:
@@ -75,7 +77,8 @@ def resolve_candidates(video_id: str, artist: str, title: str, album: str,
             if exact is not None:
                 candidates.append(exact)
 
-    if not any(c["synchronized"] for c in candidates):
+    has_synchronized = any(c["synchronized"] for c in candidates)
+    if not has_synchronized:
         try:
             records = catalog.search(artist, title)
         except LrclibUnavailable:
@@ -84,6 +87,6 @@ def resolve_candidates(video_id: str, artist: str, title: str, album: str,
             found = _from_record(record, "lrclib_search")
             if found is not None and found["synchronized"]:
                 candidates.append(found)
+        has_synchronized = any(c["synchronized"] for c in candidates)
 
-    resolution = "needs_review" if any(c["synchronized"] for c in candidates) else "missing"
-    return resolution, candidates
+    return ("needs_review" if has_synchronized else "missing"), candidates

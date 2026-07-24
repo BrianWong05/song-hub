@@ -1,8 +1,7 @@
 import asyncio
 import threading
-from typing import TYPE_CHECKING, Any
-
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from songhub import db
 from songhub.events import Broadcaster
@@ -48,7 +47,7 @@ class Worker:
         try:
             report(stage="lyrics")
             duration = probe_duration(mp3)
-            catalog = self.config.lyrics_client or LrclibClient()
+            catalog = self.config.lyrics_catalog or LrclibClient()
             resolution, candidates = resolve_candidates(
                 job["video_id"], job["artist"], job["title"], job["album"],
                 duration, self.source, catalog,
@@ -94,15 +93,22 @@ class Worker:
         while True:
             try:
                 reporter = self._reporter(job["id"])
-                final = await asyncio.to_thread(
-                    run_job, self.config, self.source, job, reporter
-                )
-                relative = final.relative_to(self.config.data_dir).as_posix()
                 with db.connect(self.config.db_path) as connection:
-                    track = db.insert_track(
-                        connection, job["video_id"], job["title"], job["artist"], job["album"],
-                        path=relative,
+                    track = db.find_track(connection, job["video_id"])
+                if track is None:
+                    final = await asyncio.to_thread(
+                        run_job, self.config, self.source, job, reporter
                     )
+                    relative = final.relative_to(self.config.data_dir).as_posix()
+                    with db.connect(self.config.db_path) as connection:
+                        track = db.insert_track(
+                            connection, job["video_id"], job["title"], job["artist"], job["album"],
+                            path=relative,
+                        )
+                else:
+                    # a prior run landed the MP3 and was interrupted during the
+                    # lyrics stage — preserve it and resume with lyrics only
+                    final = self.config.data_dir / track["path"]
                 await asyncio.to_thread(self._resolve_lyrics, job, track["id"], final, reporter)
                 with db.connect(self.config.db_path) as connection:
                     db.update_job(

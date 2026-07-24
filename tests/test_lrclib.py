@@ -68,6 +68,17 @@ def test_429_honors_retry_after_then_retries_once():
     assert len(transport.requests) == 2
 
 
+def test_http_date_retry_after_falls_back_to_default_delay():
+    slept = []
+    transport = Transport([
+        (429, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, ""),
+        (200, {}, json.dumps(GET_RESPONSE)),
+    ])
+    client = LrclibClient(http_get=transport, sleep=slept.append)
+    assert client.get_exact("謝安琪", "喜帖街", "", 233) is not None
+    assert slept == [5.0]
+
+
 def test_second_429_gives_up_as_unavailable():
     client = LrclibClient(http_get=Transport([(429, {"Retry-After": "1"}, ""), (429, {}, "")]), sleep=lambda _: None)
     with pytest.raises(LrclibUnavailable):
