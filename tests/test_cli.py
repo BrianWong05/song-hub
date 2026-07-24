@@ -18,6 +18,13 @@ def test_launch_on_busy_port_reports_already_running(capsys, tmp_path):
         assert f"http://127.0.0.1:{port}" in output
 
 
+def test_local_ip_is_ip_shaped_or_none():
+    from songhub.cli import local_ip
+
+    address = local_ip()
+    assert address is None or address.count(".") == 3
+
+
 def test_free_port_is_not_reported_in_use():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

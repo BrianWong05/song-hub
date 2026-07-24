@@ -54,6 +54,9 @@
 </style>
 </head>
 <body>
+<div id="lan-banner" hidden style="background:#a33;color:#fff;padding:0.5rem 2rem;font-size:0.9rem">
+  ⚠️ 目前對整個 Wi-Fi 開放且未設定密碼 — 同一網路上的任何人都能控制 Song Hub。重新啟動並設定密碼可加上保護。
+</div>
 <header>
   <h1>Song Hub<small>廣東歌收藏工具</small></h1>
   <span id="ffmpeg-status" class="muted">檢查中…</span>
@@ -138,6 +141,7 @@ function refreshStatus() {
       badge.className = "warn";
       badge.innerHTML = "找不到 ffmpeg，下載暫停 — 請執行 <code>" + status.ffmpeg.install_hint + "</code> · " + stt;
     }
+    el("lan-banner").hidden = !(status.lan.enabled && !status.lan.password_protected);
     if (["starting", "restarting"].includes(status.stt.status)) setTimeout(refreshStatus, 3000);
   });
 }

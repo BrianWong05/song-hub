@@ -1,4 +1,5 @@
 import argparse
+import getpass
 import socket
 import threading
 import webbrowser
@@ -16,10 +17,22 @@ def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
         return probe.connect_ex((host, port)) == 0
 
 
+def local_ip() -> str | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 80))  # UDP connect sends no packets
+            address: str = probe.getsockname()[0]
+            return address
+    except OSError:
+        return None
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="songhub", description="Song Hub — 廣東歌收藏工具")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--lan", action="store_true",
+                        help="這次啟動開放給家中 Wi-Fi（可選密碼，不會儲存）")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / "SongHub")
     args = parser.parse_args(argv)
 
@@ -28,17 +41,35 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Song Hub 似乎已在執行中：{url}")
         raise SystemExit(1)
 
-    app = create_app(Config(data_dir=args.data_dir))
+    config = Config(data_dir=args.data_dir)
+    bind_host = "127.0.0.1"
+    if args.lan:
+        password = getpass.getpass("為 LAN 存取設定密碼（直接按 Enter 略過）：")
+        address = local_ip()
+        config = Config(
+            data_dir=args.data_dir,
+            lan_enabled=True,
+            lan_password=password or None,
+            allowed_hosts=config.allowed_hosts | frozenset({address} if address else set()),
+        )
+        bind_host = "0.0.0.0"
+        if address:
+            print(f"LAN 網址（在手機輸入）：http://{address}:{args.port}", flush=True)
+        if password:
+            print("已設定密碼；其他裝置開啟時需要登入。關閉程式後所有登入即失效。", flush=True)
+        else:
+            print("⚠️  未設定密碼：同一 Wi-Fi 上的任何人都能控制 Song Hub。", flush=True)
+    app = create_app(config)
 
-    print(f"Song Hub：{url}")
+    print(f"Song Hub：{url}", flush=True)
     ffmpeg = check_ffmpeg()
     if ffmpeg.present:
-        print(f"ffmpeg 已就緒：{ffmpeg.version}")
+        print(f"ffmpeg 已就緒：{ffmpeg.version}", flush=True)
     else:
-        print(f"找不到 ffmpeg，下載功能暫停。請先執行：{ffmpeg.install_hint}")
+        print(f"找不到 ffmpeg，下載功能暫停。請先執行：{ffmpeg.install_hint}", flush=True)
 
     if not args.no_browser:
         timer = threading.Timer(0.8, webbrowser.open, [url])
         timer.daemon = True
         timer.start()
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    uvicorn.run(app, host=bind_host, port=args.port, log_level="warning")

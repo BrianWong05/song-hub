@@ -1,16 +1,17 @@
 import asyncio
 import contextlib
 import json
+import secrets
 import shutil
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from songhub import db
@@ -73,6 +74,10 @@ class ConfirmRequest(BaseModel):
     offset: float = 0.0
 
 
+class LoginRequest(BaseModel):
+    password: str
+
+
 class ManualLyricsRequest(BaseModel):
     text: str
 
@@ -97,6 +102,8 @@ class Config:
     stt_timeout: float = ANALYSIS_TIMEOUT_SECONDS
     stt_restart_backoffs: tuple[float, ...] = (1.0, 5.0, 30.0)
     volume_gateway: VolumeGateway | None = None
+    lan_enabled: bool = False
+    lan_password: str | None = None  # per-launch only, never persisted (#9)
 
     @property
     def library_dir(self) -> Path:
@@ -141,10 +148,43 @@ def create_app(config: Config) -> FastAPI:
             db.mark_running_jobs_interrupted(connection)
 
     app = FastAPI(title="Song Hub", lifespan=lifespan)
+    # per-launch session token: process exit invalidates every session (#9)
+    session_token = secrets.token_urlsafe(32)
+    auth_required = config.lan_enabled and config.lan_password is not None
+
+    @app.middleware("http")
+    async def require_login(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if not auth_required or request.url.path in ("/login", "/api/login"):
+            return await call_next(request)
+        cookie = request.cookies.get("songhub_session", "")
+        if cookie and secrets.compare_digest(cookie, session_token):
+            return await call_next(request)
+        if request.url.path.startswith("/api/"):
+            return JSONResponse(status_code=401, content={"detail": "請先登入。"})
+        return RedirectResponse("/login")
+
+    # added after the auth middleware so the Host/Origin checks run outermost
     add_security_middleware(app, config.allowed_hosts)
     app.include_router(create_export_router(
         config, config.volume_gateway or RealVolumeGateway(), broadcaster,
     ))
+
+    @app.get("/login")
+    def login_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "login.html")
+
+    @app.post("/api/login")
+    def login(request: LoginRequest) -> Response:
+        if not auth_required:
+            raise HTTPException(status_code=400, detail="目前不需要登入。")
+        assert config.lan_password is not None
+        if not secrets.compare_digest(request.password, config.lan_password):
+            raise HTTPException(status_code=401, detail="密碼不正確。")  # no lockout by design (#9)
+        response = JSONResponse({"ok": True})
+        response.set_cookie("songhub_session", session_token, httponly=True, samesite="lax")
+        return response
 
     def result_payload(result: SearchResult) -> dict[str, object]:
         reason = ineligible_reason(result)
@@ -183,6 +223,10 @@ def create_app(config: Config) -> FastAPI:
                 "status": aligner.status if config.stt_enabled else "off",
                 "model": aligner.model,
                 "detail": aligner.last_error,
+            },
+            "lan": {
+                "enabled": config.lan_enabled,
+                "password_protected": auth_required,
             },
         }
 
