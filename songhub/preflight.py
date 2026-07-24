@@ -16,6 +16,16 @@ class FfmpegStatus:
     install_hint: str | None
 
 
+def check_js_runtime() -> str | None:
+    """Name of the first JS runtime on PATH, or None.
+
+    YouTube's signature challenge needs one; without it yt-dlp returns only
+    storyboard images and downloads fail with a confusing format error."""
+    from songhub.source import JS_RUNTIMES
+
+    return next((name for name in JS_RUNTIMES if shutil.which(name)), None)
+
+
 def check_ffmpeg() -> FfmpegStatus:
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")

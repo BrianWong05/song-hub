@@ -22,7 +22,7 @@ from songhub.filenames import safe_component, stem, unique_path
 from songhub.lyrics import format_lrc
 from songhub.metadata import prefill, titles_look_similar
 from songhub.pipeline import read_embedded_art, tag_mp3
-from songhub.preflight import check_ffmpeg
+from songhub.preflight import check_ffmpeg, check_js_runtime
 from songhub.resolver import LyricsCatalog, candidate_display_lines, manual_candidate
 from songhub.security import add_security_middleware
 from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256, gather_evidence
@@ -243,6 +243,7 @@ def create_app(config: Config) -> FastAPI:
         return {
             "app": "songhub",
             "ffmpeg": asdict(check_ffmpeg()),
+            "js_runtime": check_js_runtime(),
             "stt": {
                 "status": aligner.status if config.stt_enabled else "off",
                 "model": aligner.model,

@@ -44,6 +44,8 @@ def raise_for_download_error(error: Exception, context: str) -> None:
 ProgressCallback = Callable[[float | None, float | None], None]
 
 
+JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
+
 SUPPORTED_COOKIE_BROWSERS = ("chrome", "safari", "firefox", "edge", "brave")
 DEFAULT_COOKIE_BROWSER = "chrome"
 # names only — a signed-in YouTube session sets at least one of these
@@ -124,7 +126,13 @@ class YtDlpProvider:
         self._cookies_browser = cookies_browser or (lambda: None)
 
     def _options(self) -> dict[str, Any]:
-        options: dict[str, Any] = {"quiet": True, "no_warnings": True, "socket_timeout": 15}
+        options: dict[str, Any] = {
+            "quiet": True, "no_warnings": True, "socket_timeout": 15,
+            # YouTube hides media URLs behind a JS challenge; yt-dlp needs the
+            # EJS solver scripts plus a runtime. yt-dlp only enables deno by
+            # default, so name every runtime we can accept and let it choose.
+            "js_runtimes": dict.fromkeys(JS_RUNTIMES, {}),
+        }
         browser = self._cookies_browser()
         if browser:
             # yt-dlp reads the browser's jar at request time; Song Hub never
