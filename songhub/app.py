@@ -1,15 +1,23 @@
+import asyncio
+import contextlib
+import json
+import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from songhub import db
 from songhub.db import init_db
+from songhub.events import Broadcaster
 from songhub.metadata import prefill, titles_look_similar
 from songhub.preflight import check_ffmpeg
 from songhub.security import add_security_middleware
+from songhub.worker import Worker
 from songhub.source import (
     SearchResult,
     SourceProvider,
@@ -53,10 +61,16 @@ class Config:
     data_dir: Path
     allowed_hosts: frozenset[str] = field(default_factory=lambda: frozenset({"localhost", "127.0.0.1"}))
     source_provider: SourceProvider | None = None
+    retry_backoff_seconds: tuple[float, ...] = (10.0, 60.0)
+    start_worker: bool = True
 
     @property
     def library_dir(self) -> Path:
         return self.data_dir / "library"
+
+    @property
+    def staging_dir(self) -> Path:
+        return self.data_dir / "staging"
 
     @property
     def db_path(self) -> Path:
@@ -67,9 +81,27 @@ def create_app(config: Config) -> FastAPI:
     config.library_dir.mkdir(parents=True, exist_ok=True)
     init_db(config.db_path)
 
-    app = FastAPI(title="Song Hub")
-    add_security_middleware(app, config.allowed_hosts)
     source = config.source_provider or YtDlpProvider()
+    broadcaster = Broadcaster()
+    worker = Worker(config, source, broadcaster)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # crash/shutdown recovery: staging debris and running jobs
+        shutil.rmtree(config.staging_dir, ignore_errors=True)
+        with db.connect(config.db_path) as connection:
+            db.mark_running_jobs_interrupted(connection)
+        task = asyncio.create_task(worker.run()) if config.start_worker else None
+        yield
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        with db.connect(config.db_path) as connection:
+            db.mark_running_jobs_interrupted(connection)
+
+    app = FastAPI(title="Song Hub", lifespan=lifespan)
+    add_security_middleware(app, config.allowed_hosts)
 
     def result_payload(result: SearchResult) -> dict[str, object]:
         reason = ineligible_reason(result)
@@ -143,11 +175,35 @@ def create_app(config: Config) -> FastAPI:
             if db.find_active_job(connection, request.video_id):
                 raise HTTPException(status_code=409, detail="這個影片已在佇列中。")
             job = db.insert_job(connection, request.video_id, request.title, request.artist, request.album)
+        worker.nudge.set()
         return {"job": job}
 
     @app.get("/api/jobs")
     def jobs() -> dict[str, object]:
         with db.connect(config.db_path) as connection:
             return {"jobs": db.list_jobs(connection)}
+
+    @app.post("/api/jobs/{job_id}/retry")
+    def retry_job(job_id: int) -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            job = db.get_job(connection, job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="找不到這項下載工作。")
+            if job["status"] not in ("failed", "interrupted") or (
+                job["status"] == "failed" and job["category"] not in ("transient", None)
+            ):
+                raise HTTPException(status_code=409, detail="這項工作目前無法重試。")
+            db.update_job(connection, job_id, status="queued", stage=None, category=None, detail=None)
+            job = db.get_job(connection, job_id)
+        worker.nudge.set()
+        return {"job": job}
+
+    @app.get("/api/events")
+    async def events() -> StreamingResponse:
+        async def stream() -> AsyncIterator[str]:
+            async for event in broadcaster.subscribe():
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
 
     return app

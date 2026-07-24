@@ -1,0 +1,134 @@
+import shutil
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from mutagen.id3 import APIC, ID3, TALB, TIT2, TPE1, Encoding
+
+from songhub.filenames import safe_component, stem, unique_path
+from songhub.source import (
+    SourceProvider,
+    SourceThrottled,
+    ToolingOutdated,
+    VideoNotFound,
+    ineligible_reason,
+)
+
+if TYPE_CHECKING:
+    from songhub.app import Config
+
+GONE_DETAIL = "影片已無法取得，可能已被移除或設為私人。"
+TRANSIENT_DETAIL = "連線或來源暫時出錯，稍後可重試。"
+OUTDATED_DETAIL = "下載元件可能需要更新：請在專案目錄執行 git pull 後重新啟動。"
+
+Reporter = Callable[..., None]
+
+
+class JobFailure(Exception):
+    def __init__(self, category: str, detail: str, output: str | None = None) -> None:
+        super().__init__(detail)
+        self.category = category
+        self.detail = detail
+        self.output = output
+
+    @property
+    def retryable(self) -> bool:
+        return self.category == "transient"
+
+
+def _map_source_error(error: Exception) -> JobFailure:
+    if isinstance(error, VideoNotFound):
+        return JobFailure("source_gone", GONE_DETAIL, str(error))
+    if isinstance(error, ToolingOutdated):
+        return JobFailure("outdated", OUTDATED_DETAIL, str(error))
+    if isinstance(error, SourceThrottled):
+        return JobFailure("transient", TRANSIENT_DETAIL, str(error))
+    return JobFailure("outdated", OUTDATED_DETAIL, repr(error))
+
+
+def square_thumbnail(raw: bytes, staging: Path) -> bytes | None:
+    src = staging / "thumb_src"
+    src.write_bytes(raw)
+    out = staging / "thumb.jpg"
+    result = subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(src), "-frames:v", "1",
+            "-vf", "crop='min(iw,ih)':'min(iw,ih)',scale='min(600,iw)':-1",
+            "-q:v", "4", str(out),
+        ],
+        capture_output=True,
+    )
+    if result.returncode != 0 or not out.exists():
+        return None
+    return out.read_bytes()
+
+
+def tag_mp3(mp3: Path, title: str, artist: str, album: str, art: bytes | None) -> None:
+    tags = ID3()
+    tags.add(TIT2(encoding=Encoding.UTF16, text=[title]))
+    tags.add(TPE1(encoding=Encoding.UTF16, text=[artist]))
+    if album:
+        tags.add(TALB(encoding=Encoding.UTF16, text=[album]))
+    if art:
+        tags.add(APIC(encoding=Encoding.UTF16, mime="image/jpeg", type=3, desc="cover", data=art))
+    tags.save(mp3, v2_version=3, v1=0)
+
+
+def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], report: Reporter) -> Path:
+    """Run one Download Job to completion; returns the final MP3 path.
+
+    Raises JobFailure with a category on any failure. Never leaves files
+    outside the job's staging directory, which is always removed.
+    """
+    staging = config.staging_dir / f"job-{job['id']}"
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        report(stage="checking")
+        try:
+            info = source.video_info(job["video_id"])
+        except Exception as error:
+            raise _map_source_error(error) from error
+        reason = ineligible_reason(info)
+        if reason is not None:
+            raise JobFailure("out_of_scope", reason)
+
+        report(stage="fetching", progress=0.0)
+        try:
+            audio = source.fetch_audio(
+                job["video_id"], staging,
+                lambda percent, speed: report(stage="fetching", progress=percent, speed=speed),
+            )
+        except Exception as error:
+            raise _map_source_error(error) from error
+
+        report(stage="converting")
+        mp3 = staging / "converted.mp3"
+        result = subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", str(audio), "-vn",
+                "-ar", "44100", "-ac", "2", "-b:a", "320k",
+                str(mp3),
+            ],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise JobFailure("outdated", "音訊轉檔失敗。" + OUTDATED_DETAIL, result.stderr[-4000:])
+
+        report(stage="tagging")
+        raw_thumb = source.fetch_thumbnail(job["video_id"])
+        art = square_thumbnail(raw_thumb, staging) if raw_thumb else None
+        tag_mp3(mp3, job["title"], job["artist"], job["album"], art)
+
+        report(stage="finishing")
+        artist_dir = config.library_dir / safe_component(job["artist"])
+        artist_dir.mkdir(parents=True, exist_ok=True)
+        final = unique_path(artist_dir, stem(job["artist"], job["title"]), ".mp3")
+        mp3.replace(final)
+        return final
+    except JobFailure:
+        raise
+    except Exception as error:
+        raise JobFailure("outdated", OUTDATED_DETAIL, repr(error)) from error
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)

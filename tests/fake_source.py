@@ -1,4 +1,6 @@
+import shutil
 from dataclasses import replace
+from pathlib import Path
 
 from songhub.source import SearchResult, VideoNotFound
 
@@ -16,10 +18,13 @@ def make_result(**overrides) -> SearchResult:
 
 
 class FakeSourceProvider:
-    def __init__(self, videos=None):
+    def __init__(self, videos=None, audio_file=None, thumb_bytes=None):
         if videos is None:
             videos = [PUBLIC]
         self.videos = {video.video_id: video for video in videos}
+        self.audio_file = audio_file
+        self.thumb_bytes = thumb_bytes
+        self.fetch_error: Exception | None = None
 
     def search(self, query: str) -> list[SearchResult]:
         return list(self.videos.values())
@@ -29,3 +34,16 @@ class FakeSourceProvider:
             return self.videos[video_id]
         except KeyError:
             raise VideoNotFound(video_id)
+
+    def fetch_audio(self, video_id: str, dest_dir: Path, on_progress) -> Path:
+        if self.fetch_error is not None:
+            raise self.fetch_error
+        on_progress(0.0, None)
+        on_progress(55.0, 1_200_000.0)
+        dest = Path(dest_dir) / "source.m4a"
+        shutil.copy(self.audio_file, dest)
+        on_progress(100.0, 2_000_000.0)
+        return dest
+
+    def fetch_thumbnail(self, video_id: str) -> bytes | None:
+        return self.thumb_bytes

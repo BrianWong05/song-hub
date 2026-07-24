@@ -37,6 +37,9 @@
   #confirm-panel input { width: 100%; padding: 0.5rem 0.7rem; border: 1px solid #d8d0c2; border-radius: 8px; }
   .actions { margin-top: 1rem; display: flex; gap: 0.6rem; }
   #queue li { padding: 0.4rem 0; border-bottom: 1px dashed #e8e2d8; }
+  #queue pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; background: #f3efe8; padding: 0.5rem; border-radius: 6px; font-size: 0.75rem; }
+  #queue details summary { cursor: pointer; font-size: 0.8rem; color: #6b645a; }
+  #queue button.secondary { margin-top: 0.3rem; padding: 0.3rem 0.8rem; }
   .notice { background: #fbf4e4; border: 1px solid #eadfc0; border-radius: 8px; padding: 0.6rem 0.9rem; margin-top: 0.75rem; font-size: 0.9rem; }
 </style>
 </head>
@@ -193,6 +196,22 @@ el("confirm-download").addEventListener("click", async () => {
   refreshQueue();
 });
 
+const STAGE_LABELS = {
+  checking: "檢查來源", fetching: "下載中", converting: "轉檔中",
+  tagging: "寫入標籤", finishing: "完成中", retry_wait: "稍候自動重試",
+};
+const STATUS_LABELS = { queued: "排隊中", running: "處理中", done: "完成", failed: "失敗", interrupted: "已中斷" };
+
+function jobLabel(job) {
+  if (job.status === "running" && job.stage) return STAGE_LABELS[job.stage] || STATUS_LABELS.running;
+  return STATUS_LABELS[job.status] || job.status;
+}
+
+async function retryJob(jobId) {
+  await fetch(`/api/jobs/${jobId}/retry`, { method: "POST", headers: HEADERS });
+  refreshQueue();
+}
+
 async function refreshQueue() {
   const response = await fetch("/api/jobs");
   const body = await response.json();
@@ -204,10 +223,52 @@ async function refreshQueue() {
   }
   for (const job of body.jobs) {
     const item = document.createElement("li");
-    item.textContent = `${job.artist} — ${job.title}（${job.status === "queued" ? "排隊中" : job.status}）`;
+    item.dataset.jobId = job.id;
+    const line = document.createElement("div");
+    line.textContent = `${job.artist} — ${job.title}（${jobLabel(job)}）`;
+    if (job.status === "done") line.textContent = `${job.artist} — ${job.title}（完成 ✓）`;
+    item.append(line);
+    if (job.status === "failed" && job.detail) {
+      const detail = document.createElement("div");
+      detail.className = "error";
+      detail.textContent = job.detail;
+      item.append(detail);
+    }
+    const retryable = job.status === "interrupted" || (job.status === "failed" && job.category === "transient");
+    if (retryable) {
+      const retry = document.createElement("button");
+      retry.className = "secondary";
+      retry.textContent = "重試";
+      retry.addEventListener("click", () => retryJob(job.id));
+      item.append(retry);
+    }
+    if (job.error_output) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "詳細資料";
+      const pre = document.createElement("pre");
+      pre.textContent = job.error_output;
+      details.append(summary, pre);
+      item.append(details);
+    }
     queue.append(item);
   }
 }
+
+const events = new EventSource("/api/events");
+events.onmessage = (message) => {
+  const event = JSON.parse(message.data);
+  if (event.type !== "job") return;
+  if (event.status === "running" && event.progress != null) {
+    const item = document.querySelector(`[data-job-id="${event.id}"] div`);
+    if (item) {
+      const speed = event.speed ? `，${(event.speed / 1048576).toFixed(1)} MB/s` : "";
+      item.textContent = item.textContent.replace(/（.*）$/, `（${STAGE_LABELS[event.stage] || "處理中"} ${Math.round(event.progress)}%${speed}）`);
+      return;
+    }
+  }
+  refreshQueue();
+};
 
 refreshQueue();
 </script>

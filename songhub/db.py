@@ -24,6 +24,15 @@ MIGRATIONS: list[list[str]] = [
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )""",
     ],
+    # v3 — pipeline stages, failure taxonomy, track file paths
+    [
+        "ALTER TABLE jobs ADD COLUMN stage TEXT",
+        "ALTER TABLE jobs ADD COLUMN category TEXT",
+        "ALTER TABLE jobs ADD COLUMN detail TEXT",
+        "ALTER TABLE jobs ADD COLUMN error_output TEXT",
+        "ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE tracks ADD COLUMN path TEXT NOT NULL DEFAULT ''",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -58,10 +67,12 @@ def insert_job(connection: sqlite3.Connection, video_id: str, title: str, artist
     return dict(row)
 
 
-def insert_track(connection: sqlite3.Connection, video_id: str, title: str, artist: str, album: str) -> dict[str, Any]:
+def insert_track(
+    connection: sqlite3.Connection, video_id: str, title: str, artist: str, album: str, path: str = ""
+) -> dict[str, Any]:
     cursor = connection.execute(
-        "INSERT INTO tracks (video_id, title, artist, album) VALUES (?, ?, ?, ?)",
-        (video_id, title, artist, album),
+        "INSERT INTO tracks (video_id, title, artist, album, path) VALUES (?, ?, ?, ?, ?)",
+        (video_id, title, artist, album, path),
     )
     row = connection.execute("SELECT * FROM tracks WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)
@@ -84,7 +95,28 @@ def find_track(connection: sqlite3.Connection, video_id: str) -> dict[str, Any] 
 
 def find_active_job(connection: sqlite3.Connection, video_id: str) -> dict[str, Any] | None:
     row = connection.execute(
-        "SELECT * FROM jobs WHERE video_id = ? AND status = 'queued'",
+        "SELECT * FROM jobs WHERE video_id = ? AND status IN ('queued', 'running')",
         (video_id,),
     ).fetchone()
     return dict(row) if row else None
+
+
+def next_queued_job(connection: sqlite3.Connection) -> dict[str, Any] | None:
+    row = connection.execute("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def get_job(connection: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
+    row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def update_job(connection: sqlite3.Connection, job_id: int, **fields: Any) -> None:
+    assignments = ", ".join(f"{name} = ?" for name in fields)
+    connection.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
+
+
+def mark_running_jobs_interrupted(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        "UPDATE jobs SET status = 'interrupted', stage = NULL WHERE status = 'running'"
+    )

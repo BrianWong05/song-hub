@@ -1,4 +1,6 @@
 import stat
+import subprocess
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,14 +9,57 @@ from songhub.app import Config, create_app
 from tests.fake_source import FakeSourceProvider
 
 
+@pytest.fixture(scope="session")
+def fixture_audio(tmp_path_factory):
+    path = tmp_path_factory.mktemp("media") / "clip.m4a"
+    subprocess.run(
+        ["ffmpeg", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "aac", str(path)],
+        check=True, capture_output=True,
+    )
+    return path
+
+
+@pytest.fixture(scope="session")
+def fixture_thumb(tmp_path_factory):
+    path = tmp_path_factory.mktemp("media") / "thumb.jpg"
+    subprocess.run(
+        ["ffmpeg", "-f", "lavfi", "-i", "color=c=red:s=1280x720", "-frames:v", "1", str(path)],
+        check=True, capture_output=True,
+    )
+    return path.read_bytes()
+
+
 @pytest.fixture
-def source(request):
-    return FakeSourceProvider(getattr(request, "param", None))
+def source(request, fixture_audio, fixture_thumb):
+    return FakeSourceProvider(getattr(request, "param", None), audio_file=fixture_audio, thumb_bytes=fixture_thumb)
 
 
 @pytest.fixture
 def config(tmp_path, source):
-    return Config(data_dir=tmp_path / "home", source_provider=source)
+    return Config(
+        data_dir=tmp_path / "home",
+        source_provider=source,
+        retry_backoff_seconds=(0.01, 0.01),
+        start_worker=False,
+    )
+
+
+@pytest.fixture
+def worker_client(config):
+    config.start_worker = True
+    with TestClient(create_app(config), base_url="http://127.0.0.1") as client:
+        yield client
+
+
+def wait_for_job(client, job_id, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        jobs = {job["id"]: job for job in client.get("/api/jobs").json()["jobs"]}
+        job = jobs[job_id]
+        if job["status"] not in ("queued", "running"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} still {job['status']} after {timeout}s")
 
 
 @pytest.fixture

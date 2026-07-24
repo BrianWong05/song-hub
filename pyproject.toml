@@ -7,6 +7,7 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "yt-dlp>=2026.1.1",
+    "mutagen>=1.47",
 ]
 
 [project.scripts]
@@ -34,6 +35,10 @@ files = ["songhub"]
 module = "yt_dlp.*"
 ignore_missing_imports = true
 follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = "songhub.pipeline"
+disable_error_code = ["no-untyped-call"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

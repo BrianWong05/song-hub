@@ -1,0 +1,101 @@
+import asyncio
+from typing import TYPE_CHECKING, Any
+
+from songhub import db
+from songhub.events import Broadcaster
+from songhub.pipeline import JobFailure, run_job
+from songhub.source import SourceProvider
+
+if TYPE_CHECKING:
+    from songhub.app import Config
+
+
+class Worker:
+    """Sequential in-process Download Job worker."""
+
+    def __init__(self, config: "Config", source: SourceProvider, broadcaster: Broadcaster) -> None:
+        self.config = config
+        self.source = source
+        self.broadcaster = broadcaster
+        self.nudge = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _publish(self, event: dict[str, Any]) -> None:
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self.broadcaster.publish, event)
+
+    async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        while True:
+            job = await asyncio.to_thread(self._claim_next)
+            if job is None:
+                try:
+                    await asyncio.wait_for(self.nudge.wait(), timeout=1.0)
+                except TimeoutError:
+                    pass
+                self.nudge.clear()
+                continue
+            await self._process(job)
+
+    def _claim_next(self) -> dict[str, Any] | None:
+        with db.connect(self.config.db_path) as connection:
+            job = db.next_queued_job(connection)
+            if job is not None:
+                db.update_job(connection, job["id"], status="running", stage="checking")
+        return job
+
+    def _reporter(self, job_id: int) -> Any:
+        last_stage: dict[str, str | None] = {"stage": None}
+
+        def report(stage: str, progress: float | None = None, speed: float | None = None) -> None:
+            if stage != last_stage["stage"]:
+                last_stage["stage"] = stage
+                with db.connect(self.config.db_path) as connection:
+                    db.update_job(connection, job_id, stage=stage)
+            self._publish({
+                "type": "job", "id": job_id, "status": "running",
+                "stage": stage, "progress": progress, "speed": speed,
+            })
+
+        return report
+
+    async def _process(self, job: dict[str, Any]) -> None:
+        backoffs = self.config.retry_backoff_seconds
+        attempt = 0
+        while True:
+            try:
+                final = await asyncio.to_thread(
+                    run_job, self.config, self.source, job, self._reporter(job["id"])
+                )
+                relative = str(final.relative_to(self.config.data_dir))
+                with db.connect(self.config.db_path) as connection:
+                    db.insert_track(
+                        connection, job["video_id"], job["title"], job["artist"], job["album"],
+                        path=relative,
+                    )
+                    db.update_job(
+                        connection, job["id"], status="done", stage=None,
+                        attempts=attempt + 1, category=None, detail=None,
+                    )
+                self._publish({"type": "job", "id": job["id"], "status": "done"})
+                return
+            except JobFailure as failure:
+                if failure.retryable and attempt < len(backoffs):
+                    self._publish({
+                        "type": "job", "id": job["id"], "status": "running",
+                        "stage": "retry_wait", "attempt": attempt + 1,
+                    })
+                    await asyncio.sleep(backoffs[attempt])
+                    attempt += 1
+                    continue
+                with db.connect(self.config.db_path) as connection:
+                    db.update_job(
+                        connection, job["id"], status="failed", stage=None,
+                        category=failure.category, detail=failure.detail,
+                        error_output=failure.output, attempts=attempt + 1,
+                    )
+                self._publish({
+                    "type": "job", "id": job["id"], "status": "failed",
+                    "category": failure.category, "detail": failure.detail,
+                })
+                return

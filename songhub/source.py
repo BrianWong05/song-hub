@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 CANONICAL_WATCH_URL = "https://www.youtube.com/watch?v={video_id}"
@@ -10,19 +12,36 @@ class VideoNotFound(Exception):
 
 
 class SourceThrottled(Exception):
-    """YouTube temporarily refuses metadata requests (bot check / rate limit)."""
+    """YouTube temporarily refuses requests (bot check / rate limit / network)."""
+
+
+class ToolingOutdated(Exception):
+    """yt-dlp failed in a way that suggests YouTube changed and an update is needed."""
 
 
 GONE_MARKERS = ("video unavailable", "private video", "has been removed", "not available")
+OUTDATED_MARKERS = ("unable to extract", "unsupported url", "no video formats")
 
 
 def classify_download_error(message: str) -> str:
-    # ponytail: binary gone/throttled; #17's taxonomy adds the
-    # tooling-outdated category ("unable to extract" → update path).
     lowered = message.lower()
     if any(marker in lowered for marker in GONE_MARKERS):
         return "gone"
+    if any(marker in lowered for marker in OUTDATED_MARKERS):
+        return "outdated"
     return "throttled"
+
+
+def raise_for_download_error(error: Exception, context: str) -> None:
+    kind = classify_download_error(str(error))
+    if kind == "gone":
+        raise VideoNotFound(context) from error
+    if kind == "outdated":
+        raise ToolingOutdated(str(error)) from error
+    raise SourceThrottled(str(error)) from error
+
+
+ProgressCallback = Callable[[float | None, float | None], None]
 
 
 @dataclass(frozen=True)
@@ -41,6 +60,10 @@ class SourceProvider(Protocol):
     def search(self, query: str) -> list[SearchResult]: ...
 
     def video_info(self, video_id: str) -> SearchResult: ...
+
+    def fetch_audio(self, video_id: str, dest_dir: Path, on_progress: ProgressCallback) -> Path: ...
+
+    def fetch_thumbnail(self, video_id: str) -> bytes | None: ...
 
 
 INELIGIBLE_REASONS = {
@@ -102,9 +125,46 @@ class YtDlpProvider:
             try:
                 info = ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=False)
             except DownloadError as error:
-                if classify_download_error(str(error)) == "gone":
-                    raise VideoNotFound(video_id) from error
-                raise SourceThrottled(video_id) from error
+                raise_for_download_error(error, video_id)
         if info is None:
             raise VideoNotFound(video_id)
         return self._entry(info)
+
+    def fetch_audio(self, video_id: str, dest_dir: Path, on_progress: ProgressCallback) -> Path:
+        from yt_dlp import YoutubeDL
+        from yt_dlp.utils import DownloadError
+
+        def hook(status: dict[str, Any]) -> None:
+            if status.get("status") != "downloading":
+                return
+            total = status.get("total_bytes") or status.get("total_bytes_estimate")
+            downloaded = status.get("downloaded_bytes")
+            percent = (downloaded / total * 100) if total and downloaded is not None else None
+            on_progress(percent, status.get("speed"))
+
+        options = self._options() | {
+            "format": "bestaudio/best",
+            "outtmpl": str(Path(dest_dir) / "source.%(ext)s"),
+            "progress_hooks": [hook],
+        }
+        with YoutubeDL(options) as ydl:
+            try:
+                ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=True)
+            except DownloadError as error:
+                raise_for_download_error(error, video_id)
+        files = [path for path in Path(dest_dir).iterdir() if path.name.startswith("source.")]
+        if not files:
+            raise SourceThrottled(video_id)
+        return files[0]
+
+    def fetch_thumbnail(self, video_id: str) -> bytes | None:
+        from urllib.request import urlopen
+
+        try:
+            info = self.video_info(video_id)
+            if not info.thumbnail_url:
+                return None
+            with urlopen(info.thumbnail_url, timeout=10) as response:
+                return bytes(response.read())
+        except Exception:
+            return None
