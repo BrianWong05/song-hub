@@ -44,3 +44,20 @@ def ffmpeg_missing(tmp_path, monkeypatch):
     empty = tmp_path / "empty-path"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
+
+
+def confirm(client, **overrides):
+    body = {
+        "video_id": "dQw4w9WgXcQ",
+        "title": "喜帖街",
+        "artist": "謝安琪",
+        "album": "",
+    } | overrides
+    return client.post("/api/jobs", json=body, headers={"X-SongHub": "1"})
+
+
+def seed_track(config, video_id="dQw4w9WgXcQ", title="喜帖街", artist="謝安琪"):
+    from songhub import db
+
+    with db.connect(config.db_path) as connection:
+        return db.insert_track(connection, video_id, title, artist, "")

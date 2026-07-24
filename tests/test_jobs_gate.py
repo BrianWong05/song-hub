@@ -1,4 +1,4 @@
-from tests.test_jobs import confirm
+from tests.conftest import confirm
 
 
 def test_job_start_refuses_politely_without_ffmpeg(client, ffmpeg_missing):

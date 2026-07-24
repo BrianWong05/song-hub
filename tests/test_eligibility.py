@@ -35,7 +35,7 @@ def test_normal_video_has_no_long_warning(client):
 
 @pytest.mark.parametrize("source", [[make_result(live_status="is_live")]], indirect=True)
 def test_confirming_an_ineligible_video_is_refused_server_side(client, ffmpeg_present):
-    from tests.test_jobs import confirm
+    from tests.conftest import confirm
 
     response = confirm(client)
     assert response.status_code == 422
@@ -44,7 +44,7 @@ def test_confirming_an_ineligible_video_is_refused_server_side(client, ffmpeg_pr
 
 @pytest.mark.parametrize("source", [[]], indirect=True)
 def test_confirming_a_vanished_video_reports_source_gone(client, ffmpeg_present):
-    from tests.test_jobs import confirm
+    from tests.conftest import confirm
 
     response = confirm(client)
     assert response.status_code == 404

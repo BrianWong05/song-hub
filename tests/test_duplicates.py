@@ -1,10 +1,4 @@
-from songhub import db
-from tests.test_jobs import confirm
-
-
-def seed_track(config, video_id="dQw4w9WgXcQ", title="喜帖街", artist="謝安琪"):
-    with db.connect(config.db_path) as connection:
-        return db.insert_track(connection, video_id, title, artist, "")
+from tests.conftest import confirm, seed_track
 
 
 def test_reselecting_a_downloaded_video_points_to_the_existing_track(client, config):

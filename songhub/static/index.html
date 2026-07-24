@@ -154,11 +154,17 @@ function openConfirm(result) {
   el("f-album").value = "";
   const warnings = el("confirm-warnings");
   warnings.innerHTML = "";
+  const addNotice = (text) => {
+    const notice = document.createElement("div");
+    notice.className = "notice";
+    notice.textContent = text;
+    warnings.append(notice);
+  };
   if (result.long_video_warning) {
-    warnings.innerHTML += '<div class="notice">這部影片超過 20 分鐘，可能是演唱會或合輯 — 仍可繼續。</div>';
+    addNotice("這部影片超過 20 分鐘，可能是演唱會或合輯 — 仍可繼續。");
   }
   for (const similar of result.similar_in_library) {
-    warnings.innerHTML += '<div class="notice">曲庫已有相近歌曲：' + similar.artist + "《" + similar.title + "》 — 不同版本可以並存。</div>";
+    addNotice("曲庫已有相近歌曲：" + similar.artist + "《" + similar.title + "》 — 不同版本可以並存。");
   }
   el("confirm-error").hidden = true;
   el("confirm-panel").hidden = false;

@@ -2,8 +2,8 @@ from fastapi.testclient import TestClient
 
 from songhub.app import Config, create_app
 from songhub.source import SourceThrottled, classify_download_error
+from tests.conftest import confirm
 from tests.fake_source import FakeSourceProvider
-from tests.test_jobs import confirm
 
 
 def test_bot_check_and_unavailable_are_classified_differently():
@@ -13,6 +13,9 @@ def test_bot_check_and_unavailable_are_classified_differently():
 
 
 class ThrottledProvider(FakeSourceProvider):
+    def search(self, query):
+        raise SourceThrottled(query)
+
     def video_info(self, video_id):
         raise SourceThrottled(video_id)
 
@@ -25,6 +28,13 @@ def throttled_client(tmp_path):
 def test_pasted_url_during_throttling_reports_try_later(tmp_path):
     with throttled_client(tmp_path) as client:
         response = client.get("/api/search", params={"q": "https://youtu.be/dQw4w9WgXcQ"})
+        assert response.status_code == 503
+        assert "稍後再試" in response.json()["detail"]
+
+
+def test_text_search_during_throttling_reports_try_later(tmp_path):
+    with throttled_client(tmp_path) as client:
+        response = client.get("/api/search", params={"q": "喜帖街"})
         assert response.status_code == 503
         assert "稍後再試" in response.json()["detail"]
 

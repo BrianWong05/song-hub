@@ -28,8 +28,6 @@ MIGRATIONS: list[list[str]] = [
 
 SCHEMA_VERSION = len(MIGRATIONS)
 
-ACTIVE_JOB_STATUSES = ("queued",)
-
 
 def connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path)
@@ -51,17 +49,13 @@ def init_db(path: Path) -> None:
             connection.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
 
 
-def job_payload(row: sqlite3.Row) -> dict[str, Any]:
-    return dict(row)
-
-
 def insert_job(connection: sqlite3.Connection, video_id: str, title: str, artist: str, album: str) -> dict[str, Any]:
     cursor = connection.execute(
         "INSERT INTO jobs (video_id, title, artist, album) VALUES (?, ?, ?, ?)",
         (video_id, title, artist, album),
     )
     row = connection.execute("SELECT * FROM jobs WHERE id = ?", (cursor.lastrowid,)).fetchone()
-    return job_payload(row)
+    return dict(row)
 
 
 def insert_track(connection: sqlite3.Connection, video_id: str, title: str, artist: str, album: str) -> dict[str, Any]:
@@ -75,7 +69,7 @@ def insert_track(connection: sqlite3.Connection, video_id: str, title: str, arti
 
 def list_jobs(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = connection.execute("SELECT * FROM jobs ORDER BY id").fetchall()
-    return [job_payload(row) for row in rows]
+    return [dict(row) for row in rows]
 
 
 def list_tracks(connection: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -89,9 +83,8 @@ def find_track(connection: sqlite3.Connection, video_id: str) -> dict[str, Any] 
 
 
 def find_active_job(connection: sqlite3.Connection, video_id: str) -> dict[str, Any] | None:
-    placeholders = ",".join("?" for _ in ACTIVE_JOB_STATUSES)
     row = connection.execute(
-        f"SELECT * FROM jobs WHERE video_id = ? AND status IN ({placeholders})",
-        (video_id, *ACTIVE_JOB_STATUSES),
+        "SELECT * FROM jobs WHERE video_id = ? AND status = 'queued'",
+        (video_id,),
     ).fetchone()
-    return job_payload(row) if row else None
+    return dict(row) if row else None

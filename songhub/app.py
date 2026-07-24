@@ -19,14 +19,17 @@ from songhub.source import (
     ineligible_reason,
     is_long_video,
 )
-from songhub.urls import UnsupportedUrl, parse_pasted_url
+from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
+
+VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
+SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_PORT = 8356
 
 
 class JobRequest(BaseModel):
-    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
+    video_id: str = Field(pattern=VIDEO_ID_RE.pattern)
     title: str
     artist: str
     album: str = ""
@@ -106,15 +109,15 @@ def create_app(config: Config) -> FastAPI:
             video_id = parse_pasted_url(q)
         except UnsupportedUrl:
             raise HTTPException(status_code=400, detail="無法辨識的連結。請貼上公開 YouTube 影片連結，或輸入歌名、歌手搜尋。")
-        if video_id is not None:
-            try:
+        try:
+            if video_id is not None:
                 results = [source.video_info(video_id)]
-            except VideoNotFound:
-                raise HTTPException(status_code=404, detail="找不到這部影片，可能已被移除或設為私人。")
-            except SourceThrottled:
-                raise HTTPException(status_code=503, detail="YouTube 暫時限制了這部電腦的查詢，請稍後再試。")
-        else:
-            results = source.search(q)
+            else:
+                results = source.search(q)
+        except VideoNotFound:
+            raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
+        except SourceThrottled:
+            raise HTTPException(status_code=503, detail=SOURCE_THROTTLED_DETAIL)
         return {"results": [result_payload(result) for result in results]}
 
     @app.post("/api/jobs", status_code=201)
@@ -125,7 +128,7 @@ def create_app(config: Config) -> FastAPI:
         try:
             info = source.video_info(request.video_id)
         except VideoNotFound:
-            raise HTTPException(status_code=404, detail="找不到這部影片，可能已被移除或設為私人。")
+            raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled:
             # ponytail: throttled metadata fetch queues anyway — the job-run
             # re-check (#17) is the enforcing eligibility gate.

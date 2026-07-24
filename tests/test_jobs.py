@@ -1,14 +1,4 @@
-HEADERS = {"X-SongHub": "1"}
-
-
-def confirm(client, **overrides):
-    body = {
-        "video_id": "dQw4w9WgXcQ",
-        "title": "喜帖街",
-        "artist": "謝安琪",
-        "album": "",
-    } | overrides
-    return client.post("/api/jobs", json=body, headers=HEADERS)
+from tests.conftest import confirm
 
 
 def test_confirming_creates_a_queued_download_job(client, ffmpeg_present):

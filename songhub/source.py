@@ -17,6 +17,8 @@ GONE_MARKERS = ("video unavailable", "private video", "has been removed", "not a
 
 
 def classify_download_error(message: str) -> str:
+    # ponytail: binary gone/throttled; #17's taxonomy adds the
+    # tooling-outdated category ("unable to extract" → update path).
     lowered = message.lower()
     if any(marker in lowered for marker in GONE_MARKERS):
         return "gone"
@@ -82,10 +84,14 @@ class YtDlpProvider:
 
     def search(self, query: str) -> list[SearchResult]:
         from yt_dlp import YoutubeDL
+        from yt_dlp.utils import DownloadError
 
         options = self._options() | {"extract_flat": "in_playlist"}
         with YoutubeDL(options) as ydl:
-            info = ydl.extract_info(f"ytsearch10:{query}", download=False)
+            try:
+                info = ydl.extract_info(f"ytsearch10:{query}", download=False)
+            except DownloadError as error:
+                raise SourceThrottled(query) from error
         return [self._entry(entry) for entry in (info or {}).get("entries", [])]
 
     def video_info(self, video_id: str) -> SearchResult:

@@ -1,8 +1,7 @@
 import pytest
 
+from tests.conftest import confirm, seed_track
 from tests.fake_source import make_result
-from tests.test_duplicates import seed_track
-from tests.test_jobs import confirm
 
 OTHER_RECORDING = make_result(video_id="live4w9WgXc", title="謝安琪《喜帖街》Live【拉闊音樂會】")
 
