@@ -158,14 +158,24 @@ async function refreshYoutubeSession() {
   const toggle = document.createElement("input");
   toggle.type = "checkbox";
   toggle.checked = enabled;
-  toggle.addEventListener("change", async () => {
+  const picker = document.createElement("select");
+  for (const name of ["chrome", "safari", "firefox", "edge", "brave"]) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    if (name === status.youtube.browser) option.selected = true;
+    picker.append(option);
+  }
+  const save = async () => {
     await fetch("/api/settings/youtube-cookies", {
       method: "POST", headers: HEADERS,
-      body: JSON.stringify({ enabled: toggle.checked, browser: status.youtube.browser }),
+      body: JSON.stringify({ enabled: toggle.checked, browser: picker.value }),
     });
     refreshYoutubeSession();
-  });
-  label.append(toggle, ` 下載時使用 ${status.youtube.browser} 的登入狀態`);
+  };
+  toggle.addEventListener("change", save);
+  picker.addEventListener("change", save);
+  label.append(toggle, " 下載時使用 ", picker, " 的登入狀態");
 
   const detail = document.createElement("span");
   detail.style.marginLeft = "0.5rem";
