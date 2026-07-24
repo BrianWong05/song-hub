@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song Hub — 廣東歌收藏工具</title>
+<style>
+  body { font-family: system-ui, -apple-system, "PingFang TC", sans-serif; margin: 0; background: #faf7f2; color: #1c1a17; }
+  header { padding: 1.5rem 2rem; border-bottom: 1px solid #e8e2d8; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  h1 small { display: block; font-size: 0.85rem; font-weight: normal; color: #6b645a; margin-top: 0.25rem; }
+  main { padding: 2rem; }
+  #status { max-width: 34rem; border: 1px solid #e8e2d8; border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
+  #status h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+  .warn { color: #9a4b00; }
+  code { background: #f3efe8; padding: 0.15rem 0.4rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Song Hub<small>廣東歌收藏工具</small></h1>
+</header>
+<main>
+  <section id="status">
+    <h2>狀態</h2>
+    <p id="ffmpeg-status">檢查中…</p>
+  </section>
+</main>
+<script>
+fetch("/api/status")
+  .then((response) => response.json())
+  .then((status) => {
+    const el = document.getElementById("ffmpeg-status");
+    if (status.ffmpeg.present) {
+      el.textContent = "ffmpeg 已就緒（" + status.ffmpeg.version + "）";
+    } else {
+      el.className = "warn";
+      el.innerHTML = "找不到 ffmpeg，下載功能暫停。請在終端機執行：<code>" +
+        status.ffmpeg.install_hint + "</code>，完成後重新整理此頁。";
+    }
+  })
+  .catch(() => {
+    document.getElementById("ffmpeg-status").textContent = "無法取得狀態。";
+  });
+</script>
+</body>
+</html>
