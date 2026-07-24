@@ -75,6 +75,10 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE lyrics_candidates ADD COLUMN residual_fraction REAL",
         "ALTER TABLE lyrics_candidates ADD COLUMN preview_anchors TEXT",
     ],
+    # v8 — the user's explicit keep-MP3-without-lyrics choice
+    [
+        "ALTER TABLE tracks ADD COLUMN lyrics_declined INTEGER NOT NULL DEFAULT 0",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -195,23 +199,25 @@ def delete_track(connection: sqlite3.Connection, track_id: int) -> None:
     connection.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
 
 
+def add_lyrics_candidate(connection: sqlite3.Connection, track_id: int,
+                         candidate: dict[str, Any]) -> int:
+    cursor = connection.execute(
+        """INSERT INTO lyrics_candidates
+           (track_id, source_type, source_id, synchronized, original_text, display_text, converted)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (track_id, candidate["source_type"], candidate["source_id"],
+         int(candidate["synchronized"]), candidate["original_text"],
+         candidate["display_text"], int(candidate["converted"])),
+    )
+    if cursor.lastrowid is None:
+        raise RuntimeError("insert returned no rowid")
+    return int(cursor.lastrowid)
+
+
 def replace_lyrics_candidates(connection: sqlite3.Connection, track_id: int,
                               candidates: list[dict[str, Any]]) -> list[int]:
     connection.execute("DELETE FROM lyrics_candidates WHERE track_id = ?", (track_id,))
-    ids = []
-    for candidate in candidates:
-        cursor = connection.execute(
-            """INSERT INTO lyrics_candidates
-               (track_id, source_type, source_id, synchronized, original_text, display_text, converted)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (track_id, candidate["source_type"], candidate["source_id"],
-             int(candidate["synchronized"]), candidate["original_text"],
-             candidate["display_text"], int(candidate["converted"])),
-        )
-        if cursor.lastrowid is None:
-            raise RuntimeError("insert returned no rowid")
-        ids.append(int(cursor.lastrowid))
-    return ids
+    return [add_lyrics_candidate(connection, track_id, candidate) for candidate in candidates]
 
 
 def update_lyrics_candidate(connection: sqlite3.Connection, candidate_id: int, **fields: Any) -> None:

@@ -7,16 +7,39 @@ from typing import TYPE_CHECKING, Any
 from songhub import db
 from songhub.events import Broadcaster
 from songhub.lrclib import LrclibClient
-from songhub.lyrics import LyricsLine, format_lrc, parse_lrc, parse_vtt
-from songhub.normalize import is_non_lyric_cue, to_traditional
+from songhub.lyrics import format_lrc
 from songhub.pipeline import JobFailure, WorkerCancelled, probe_duration, run_job
-from songhub.resolver import resolve_candidates
+from songhub.resolver import candidate_display_lines, resolve_candidates
 from songhub.source import SourceProvider
 from songhub.speech import Aligner, gather_evidence
 from songhub.verify import verify
 
 if TYPE_CHECKING:
     from songhub.app import Config
+
+
+def verify_and_store(config: "Config", title: str, artist: str, mp3: Path,
+                     candidate: dict[str, Any], candidate_id: int,
+                     observations: list[dict[str, Any]]) -> str:
+    """Verify one candidate against evidence, persist the verdict, and on high
+    confidence write the corrected same-stem Lyrics File. Returns confidence."""
+    lines = candidate_display_lines(candidate["source_type"], candidate["original_text"])
+    verdict = verify(lines, observations)
+    stored_verdict = {"high": "verified", "medium": "needs_review"}.get(
+        verdict.confidence, verdict.confidence)
+    with db.connect(config.db_path) as connection:
+        db.update_lyrics_candidate(
+            connection, candidate_id,
+            verdict=stored_verdict, reason=verdict.reason,
+            applied_offset=verdict.offset, fitted_scale=verdict.scale,
+            similarity=verdict.similarity, anchor_count=verdict.anchor_count,
+            span=verdict.span, residual_fraction=verdict.residual_fraction,
+            preview_anchors=json.dumps(verdict.preview_anchors, ensure_ascii=False),
+        )
+    if verdict.confidence == "high":
+        lrc = format_lrc(lines, verdict.offset, title, artist)
+        mp3.with_suffix(".lrc").write_text(lrc, encoding="utf-8")
+    return verdict.confidence
 
 
 class Worker:
@@ -89,29 +112,12 @@ class Worker:
         for candidate, candidate_id in zip(candidates, candidate_ids):
             if not candidate["synchronized"]:
                 continue
-            parser = parse_vtt if candidate["source_type"] == "captions" else parse_lrc
-            lines = [
-                LyricsLine(line.time_seconds, to_traditional(line.text))
-                for line in parser(candidate["original_text"])
-                if line.time_seconds is not None and not is_non_lyric_cue(line.text)
-            ]
-            verdict = verify(lines, observations)
-            stored_verdict = {"high": "verified", "medium": "needs_review"}.get(
-                verdict.confidence, verdict.confidence)
-            with db.connect(self.config.db_path) as connection:
-                db.update_lyrics_candidate(
-                    connection, candidate_id,
-                    verdict=stored_verdict, reason=verdict.reason,
-                    applied_offset=verdict.offset, fitted_scale=verdict.scale,
-                    similarity=verdict.similarity, anchor_count=verdict.anchor_count,
-                    span=verdict.span, residual_fraction=verdict.residual_fraction,
-                    preview_anchors=json.dumps(verdict.preview_anchors, ensure_ascii=False),
-                )
-            if verdict.confidence == "high":
-                lrc = format_lrc(lines, verdict.offset, job["title"], job["artist"])
-                mp3.with_suffix(".lrc").write_text(lrc, encoding="utf-8")
+            confidence = verify_and_store(
+                self.config, job["title"], job["artist"], mp3, candidate, candidate_id, observations,
+            )
+            if confidence == "high":
                 return "verified"
-            outcomes.append(verdict.confidence)
+            outcomes.append(confidence)
         if any(outcome == "medium" for outcome in outcomes):
             return "needs_review"
         if outcomes:

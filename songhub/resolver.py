@@ -15,6 +15,16 @@ from songhub.source import SourceProvider
 SEARCH_CANDIDATE_LIMIT = 3
 
 
+def candidate_display_lines(source_type: str, original_text: str) -> list[LyricsLine]:
+    """Timed, cue-filtered, Traditional-Chinese lines for preview and LRC output."""
+    parser = parse_vtt if source_type == "captions" else parse_lrc
+    return [
+        LyricsLine(line.time_seconds, to_traditional(line.text))
+        for line in parser(original_text)
+        if line.time_seconds is not None and not is_non_lyric_cue(line.text)
+    ]
+
+
 class LyricsCatalog(Protocol):
     def get_exact(self, artist: str, title: str, album: str, duration: int) -> LrclibRecord | None: ...
 
@@ -45,6 +55,16 @@ def _from_record(record: LrclibRecord, source_type: str) -> dict[str, Any] | Non
         lines = [LyricsLine(None, text) for text in record.plain_lyrics.splitlines() if text.strip()]
         return _candidate(source_type, f"lrclib:{record.id}", record.plain_lyrics, lines, False)
     return None
+
+
+def manual_candidate(text: str) -> dict[str, Any]:
+    """Pasted lyrics as a manual-provenance Lyrics Candidate — no verification
+    exemption; plain text stays an untimed incomplete candidate (#10)."""
+    lines = parse_lrc(text)
+    synchronized = bool(lines)
+    if not synchronized:
+        lines = [LyricsLine(None, part.strip()) for part in text.splitlines() if part.strip()]
+    return _candidate("manual", "manual", text, lines, synchronized)
 
 
 def resolve_candidates(video_id: str, artist: str, title: str, album: str,

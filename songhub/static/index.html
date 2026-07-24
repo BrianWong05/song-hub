@@ -38,6 +38,16 @@
   .actions { margin-top: 1rem; display: flex; gap: 0.6rem; }
   #queue li { padding: 0.4rem 0; border-bottom: 1px dashed #e8e2d8; }
   #queue pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; background: #f3efe8; padding: 0.5rem; border-radius: 6px; font-size: 0.75rem; }
+  .lyrics-preview { font-size: 0.9rem; }
+  .lyrics-preview audio { width: 100%; margin: 0.5rem 0; }
+  .sync-lines { max-height: 14rem; overflow: auto; border: 1px solid #e8e2d8; border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+  .sync-lines div { padding: 0.15rem 0; color: #6b645a; }
+  .sync-lines div.current { color: #1c1a17; font-weight: 700; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
+  .chips button { padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+  .chips button.suggest { background: #9a4b00; }
+  .exits { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+  .lyrics-preview textarea { width: 100%; min-height: 5rem; border: 1px solid #d8d0c2; border-radius: 8px; padding: 0.5rem; font: inherit; font-size: 0.85rem; }
   #queue details summary { cursor: pointer; font-size: 0.8rem; color: #6b645a; }
   #queue button.secondary { margin-top: 0.3rem; padding: 0.3rem 0.8rem; }
   .notice { background: #fbf4e4; border: 1px solid #eadfc0; border-radius: 8px; padding: 0.6rem 0.9rem; margin-top: 0.75rem; font-size: 0.9rem; }
@@ -321,27 +331,143 @@ async function toggleLyrics(item, track) {
   const box = document.createElement("div");
   box.className = "lyrics-preview";
   box.style.cssText = "flex-basis:100%;order:9";
-  for (const candidate of payload.candidates) {
+  item.style.flexWrap = "wrap";
+  item.append(box);
+  renderConfirm(box, track, payload);
+}
+
+async function postLyrics(trackId, path, body) {
+  const response = await fetch(`/api/tracks/${trackId}/lyrics/${path}`, {
+    method: "POST", headers: HEADERS, body: body ? JSON.stringify(body) : "{}",
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "操作失敗");
+  return payload;
+}
+
+function renderConfirm(box, track, payload, index = null) {
+  box.innerHTML = "";
+  const synced = payload.candidates.filter(c => c.synchronized);
+  const current = index ?? Math.max(0, synced.findIndex(c => c.verdict !== "rejected"));
+  const error = document.createElement("div");
+  error.className = "error";
+
+  const finish = () => { box.remove(); refreshLibrary(); };
+  const act = (path, body) => postLyrics(track.id, path, body).then(finish).catch(e => { error.textContent = e.message; });
+
+  if (synced.length) {
+    const candidate = synced[current];
+    let offset = candidate.applied_offset ?? 0;
+
     const head = document.createElement("div");
     head.className = "muted";
-    head.textContent = `來源：${candidate.source_type}（${candidate.source_id}）` +
-      (candidate.converted ? "，已轉換為繁體，原文如下" : "");
-    const text = document.createElement("pre");
-    text.textContent = candidate.display_text;
-    box.append(head, text);
+    head.textContent = `來源：${candidate.source_type}` +
+      (candidate.reason ? ` · ${candidate.reason}` : "") +
+      (candidate.converted ? " · 已轉換為繁體" : "");
+    box.append(head);
+
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.src = `/api/tracks/${track.id}/audio`;
+    box.append(audio);
+
+    const linesBox = document.createElement("div");
+    linesBox.className = "sync-lines";
+    const lineNodes = candidate.lines.map(line => {
+      const node = document.createElement("div");
+      node.textContent = line.text;
+      node.dataset.time = line.time;
+      linesBox.append(node);
+      return node;
+    });
+    box.append(linesBox);
+    audio.addEventListener("timeupdate", () => {
+      let currentNode = null;
+      for (const node of lineNodes) {
+        if (Number(node.dataset.time) + offset <= audio.currentTime) currentNode = node;
+        node.classList.remove("current");
+      }
+      if (currentNode) {
+        currentNode.classList.add("current");
+        currentNode.scrollIntoView({ block: "nearest" });
+      }
+    });
+
+    const offsetLabel = document.createElement("div");
+    const showOffset = () => { offsetLabel.textContent = `目前調整：${offset >= 0 ? "+" : ""}${offset.toFixed(1)} 秒`; };
+    showOffset();
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    const addChip = (label, apply, cls) => {
+      const chip = document.createElement("button");
+      chip.textContent = label;
+      if (cls) chip.className = cls;
+      chip.addEventListener("click", () => { offset = apply(offset); showOffset(); });
+      chips.append(chip);
+    };
+    if (candidate.applied_offset != null && candidate.verdict !== "verified") {
+      addChip(`建議 ${candidate.applied_offset >= 0 ? "+" : ""}${candidate.applied_offset.toFixed(1)} 秒`,
+              () => candidate.applied_offset, "suggest");
+    }
+    addChip("−1s", v => v - 1); addChip("−0.5s", v => v - 0.5);
+    addChip("+0.5s", v => v + 0.5); addChip("+1s", v => v + 1);
+    addChip("歸零", () => 0, "secondary");
+    box.append(offsetLabel, chips);
+
     if (candidate.converted) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "查看原文（簡體）";
       const original = document.createElement("pre");
       original.className = "muted";
       original.textContent = candidate.original_text;
-      box.append(original);
+      details.append(summary, original);
+      box.append(details);
     }
+
+    const exits = document.createElement("div");
+    exits.className = "exits";
+    const primary = document.createElement("button");
+    primary.textContent = "歌詞時間正確";
+    primary.addEventListener("click", () => act("confirm", { candidate_id: candidate.id, offset }));
+    exits.append(primary);
+    if (synced.length > 1) {
+      const next = document.createElement("button");
+      next.className = "secondary";
+      next.textContent = `換另一份候選（${current + 1}/${synced.length}）`;
+      next.addEventListener("click", () => renderConfirm(box, track, payload, (current + 1) % synced.length));
+      exits.append(next);
+    }
+    box.append(exits);
+  } else {
+    const note = document.createElement("div");
+    note.className = "muted";
+    note.textContent = "沒有可用的同步歌詞候選。可以貼上你自己找到的 LRC 或純文字歌詞：";
+    box.append(note);
   }
-  if (!payload.candidates.length) {
-    box.textContent = "沒有已取得的歌詞候選。";
-  }
-  item.style.flexWrap = "wrap";
-  item.append(box);
+
+  const paste = document.createElement("textarea");
+  paste.placeholder = "貼上 LRC（含時間標記）或純文字歌詞…";
+  const pasteButton = document.createElement("button");
+  pasteButton.className = "secondary";
+  pasteButton.textContent = "使用貼上的歌詞";
+  pasteButton.addEventListener("click", () => act("manual", { text: paste.value }));
+
+  const secondary = document.createElement("div");
+  secondary.className = "exits";
+  const keep = document.createElement("button");
+  keep.className = "secondary";
+  keep.textContent = "保留 MP3，不要歌詞";
+  keep.addEventListener("click", () => act("keep-without"));
+  const missing = document.createElement("button");
+  missing.className = "secondary";
+  missing.textContent = "標記為沒有歌詞";
+  missing.addEventListener("click", () => act("mark-missing"));
+  secondary.append(keep, missing);
+
+  box.append(paste, pasteButton, secondary, error);
 }
+
 
 function openTrackEditor(item, track) {
   const form = document.createElement("div");

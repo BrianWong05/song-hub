@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -15,12 +16,13 @@ from songhub import db
 from songhub.db import init_db
 from songhub.events import Broadcaster
 from songhub.filenames import safe_component, stem, unique_path
+from songhub.lyrics import format_lrc
 from songhub.metadata import prefill, titles_look_similar
 from songhub.pipeline import read_embedded_art, tag_mp3
 from songhub.preflight import check_ffmpeg
-from songhub.resolver import LyricsCatalog
+from songhub.resolver import LyricsCatalog, candidate_display_lines, manual_candidate
+from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256
 from songhub.security import add_security_middleware
-from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner
 from songhub.source import (
     SearchResult,
     SourceProvider,
@@ -31,7 +33,7 @@ from songhub.source import (
     is_long_video,
 )
 from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
-from songhub.worker import Worker
+from songhub.worker import Worker, verify_and_store
 
 VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
 SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
@@ -220,10 +222,105 @@ def create_app(config: Config) -> FastAPI:
             track = db.get_track(connection, track_id)
             if track is None:
                 raise HTTPException(status_code=404, detail="找不到這個曲目。")
-            return {
-                "lyrics_status": track["lyrics_status"],
-                "candidates": db.list_lyrics_candidates(connection, track_id),
-            }
+            candidates = db.list_lyrics_candidates(connection, track_id)
+        for candidate in candidates:
+            candidate["lines"] = [
+                {"time": line.time_seconds, "text": line.text}
+                for line in candidate_display_lines(candidate["source_type"], candidate["original_text"])
+            ]
+        return {"lyrics_status": track["lyrics_status"], "candidates": candidates}
+
+    class ConfirmRequest(BaseModel):
+        candidate_id: int
+        offset: float = 0.0
+
+    def _track_or_404(connection: Any, track_id: int) -> dict[str, Any]:
+        track = db.get_track(connection, track_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="找不到這個曲目。")
+        return track
+
+    @app.post("/api/tracks/{track_id}/lyrics/confirm")
+    def confirm_lyrics(track_id: int, request: ConfirmRequest) -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            track = _track_or_404(connection, track_id)
+            candidate = next(
+                (c for c in db.list_lyrics_candidates(connection, track_id)
+                 if c["id"] == request.candidate_id and c["synchronized"]),
+                None,
+            )
+            if candidate is None:
+                raise HTTPException(status_code=404, detail="找不到這份歌詞候選。")
+            lines = candidate_display_lines(candidate["source_type"], candidate["original_text"])
+            lrc = format_lrc(lines, request.offset, track["title"], track["artist"])
+            (config.data_dir / track["path"]).with_suffix(".lrc").write_text(lrc, encoding="utf-8")
+            db.update_lyrics_candidate(connection, candidate["id"],
+                                       verdict="verified", applied_offset=request.offset)
+            db.update_track(connection, track_id, lyrics_status="verified", lyrics_declined=0)
+            track = _track_or_404(connection, track_id)
+        return {"track": track}
+
+    def _clear_lyrics(track_id: int, declined: int) -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            track = _track_or_404(connection, track_id)
+            lrc = (config.data_dir / track["path"]).with_suffix(".lrc")
+            if lrc.exists():
+                lrc.unlink()
+            db.update_track(connection, track_id, lyrics_status="missing", lyrics_declined=declined)
+            track = _track_or_404(connection, track_id)
+        return {"track": track}
+
+    class ManualLyricsRequest(BaseModel):
+        text: str
+
+        @field_validator("text")
+        @classmethod
+        def require_content(cls, value: str) -> str:
+            if not value.strip():
+                raise ValueError("請先貼上歌詞內容")
+            return value
+
+    @app.post("/api/tracks/{track_id}/lyrics/manual")
+    def manual_lyrics(track_id: int, request: ManualLyricsRequest) -> dict[str, object]:
+        candidate = manual_candidate(request.text)
+        with db.connect(config.db_path) as connection:
+            track = _track_or_404(connection, track_id)
+            candidate_id = db.add_lyrics_candidate(connection, track_id, candidate)
+        mp3 = config.data_dir / track["path"]
+        if candidate["synchronized"]:
+            resolution = "needs_review"
+            observations = None
+            if mp3.is_file():
+                with db.connect(config.db_path) as connection:
+                    observations = db.get_stt_evidence(connection, track["video_id"], file_sha256(mp3))
+            if observations:
+                # no manual exemption: the same verification path as any source
+                confidence = verify_and_store(
+                    config, track["title"], track["artist"], mp3, candidate, candidate_id, observations,
+                )
+                if confidence == "high":
+                    resolution = "verified"
+            with db.connect(config.db_path) as connection:
+                db.update_track(connection, track_id, lyrics_status=resolution, lyrics_declined=0)
+        with db.connect(config.db_path) as connection:
+            track = _track_or_404(connection, track_id)
+        return {"track": track, "candidate_id": candidate_id}
+
+    @app.post("/api/tracks/{track_id}/lyrics/keep-without")
+    def keep_without_lyrics(track_id: int) -> dict[str, object]:
+        return _clear_lyrics(track_id, declined=1)
+
+    @app.post("/api/tracks/{track_id}/lyrics/mark-missing")
+    def mark_lyrics_missing(track_id: int) -> dict[str, object]:
+        return _clear_lyrics(track_id, declined=0)
+
+    @app.get("/api/tracks/{track_id}/audio")
+    def track_audio(track_id: int) -> FileResponse:
+        with db.connect(config.db_path) as connection:
+            track = db.get_track(connection, track_id)
+        if track is None or not (config.data_dir / track["path"]).is_file():
+            raise HTTPException(status_code=404, detail="找不到音訊檔案。")
+        return FileResponse(config.data_dir / track["path"], media_type="audio/mpeg")
 
     @app.get("/api/tracks/{track_id}/art")
     def track_art(track_id: int) -> Response:
