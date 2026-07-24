@@ -34,8 +34,9 @@ def test_volumes_endpoint_lists_removable_with_status(client, config, volumes, t
 
 def test_last_used_volume_is_soft_remembered(client, config, volumes, tmp_path):
     volume = volumes.add(tmp_path, name="CAR-USB")
-    client.post("/api/export/run",
-                json={"volume_id": volume.id, "track_ids": [], "decisions": {}},
-                headers={"X-SongHub": "1"})
+    response = client.post("/api/export/run",
+                           json={"volume_id": volume.id, "track_ids": [], "decisions": {}},
+                           headers={"X-SongHub": "1"})
+    assert response.status_code == 200
     listed = client.get("/api/export/volumes").json()
     assert listed["last_used"] == "CAR-USB"

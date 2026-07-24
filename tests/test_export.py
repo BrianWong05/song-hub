@@ -1,7 +1,7 @@
 import time
 
 from songhub import db, export
-from songhub.export import copy_verified, plan_export, run_export
+from songhub.export import copy_pair_verified, plan_export, run_export
 from tests.test_library import seed_track_with_file
 
 HEADERS = {"X-SongHub": "1"}
@@ -124,22 +124,77 @@ def test_unsupported_filesystem_is_refused(client, config, volumes, tmp_path):
 def test_device_loss_aborts_and_leaves_rest_not_attempted(client, config, volumes, tmp_path, monkeypatch):
     verified, plain = seed_two_tracks(config)
     volume = volumes.add(tmp_path)
-    real_copy = copy_verified
+    real_pair = copy_pair_verified
     calls = {"n": 0}
 
-    def flaky_copy(source, dest, on_stage):
+    def flaky_pair(mp3_source, mp3_dest, lrc_source, on_stage):
         calls["n"] += 1
-        if calls["n"] > 2:  # first track's mp3+lrc succeed, then the stick vanishes
+        if calls["n"] > 1:  # first track's pair succeeds, then the stick vanishes
             raise OSError(19, "No such device")
-        real_copy(source, dest, on_stage)
+        real_pair(mp3_source, mp3_dest, lrc_source, on_stage)
 
-    monkeypatch.setattr(export, "copy_verified", flaky_copy)
+    monkeypatch.setattr(export, "copy_pair_verified", flaky_pair)
     start_run(client, volume, [verified["id"], plain["id"]])
     snapshot = wait_export(client)
     statuses = {item["track_id"]: item["status"] for item in snapshot["items"]}
     assert statuses[verified["id"]] == "exported"
     assert statuses[plain["id"]] == "failed"
     assert "匯出中斷" in snapshot["error"]
+
+
+def test_mid_run_disk_full_aborts_with_honest_detail(client, config, volumes, tmp_path, monkeypatch):
+    verified, plain = seed_two_tracks(config)
+    volume = volumes.add(tmp_path)
+    real_pair = export.copy_pair_verified
+    calls = {"n": 0}
+
+    def full_disk_copy(mp3_source, mp3_dest, lrc_source, on_stage):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise OSError(28, "No space left on device")
+        real_pair(mp3_source, mp3_dest, lrc_source, on_stage)
+
+    monkeypatch.setattr(export, "copy_pair_verified", full_disk_copy)
+    start_run(client, volume, [verified["id"], plain["id"]])
+    snapshot = wait_export(client)
+    statuses = {item["track_id"]: item["status"] for item in snapshot["items"]}
+    assert statuses[plain["id"]] == "failed"
+    assert "匯出中斷" in snapshot["error"]
+    assert not list(volume.mount_path.rglob(".songhub-tmp-*"))
+
+
+def test_lrc_verify_failure_leaves_no_final_named_mp3(config, volumes, tmp_path, monkeypatch):
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    db.init_db(config.db_path)
+    verified, _ = seed_two_tracks(config)
+    volume = volumes.add(tmp_path)
+    real_sha = export.file_sha256
+
+    def lrc_lies(path):
+        if path.suffix == ".lrc" and ".songhub-tmp-" in path.name:
+            return "bogus"  # every LRC temp verification fails
+        return real_sha(path)
+
+    monkeypatch.setattr(export, "file_sha256", lrc_lies)
+    state = plan_export(config, volume, [verified["id"]])
+    state.running = True
+    run_export(config, volume, state, {}, lambda event: None)
+
+    assert state.items[0]["status"] == "failed"
+    dest_dir = volume.mount_path / "SongHub" / "謝安琪"
+    assert not (dest_dir / "謝安琪 - 喜帖街.mp3").exists()  # pair staged as a unit
+    assert not list(volume.mount_path.rglob(".songhub-tmp-*"))
+
+
+def test_eject_reports_os_confirmation(client, config, volumes, tmp_path):
+    volume = volumes.add(tmp_path)
+    ok = client.post("/api/export/eject", json={"volume_id": volume.id}, headers=HEADERS)
+    assert ok.json() == {"ejected": True}
+    assert volumes.ejected == [volume.id]
+
+    volumes.eject_result = False
+    refused = client.post("/api/export/eject", json={"volume_id": volume.id}, headers=HEADERS)
+    assert refused.json() == {"ejected": False}
 
 
 def test_verify_mismatch_retries_once_then_succeeds(tmp_path, monkeypatch):
@@ -156,7 +211,7 @@ def test_verify_mismatch_retries_once_then_succeeds(tmp_path, monkeypatch):
         return real_sha(path)
 
     monkeypatch.setattr(export, "file_sha256", flaky_sha)
-    copy_verified(source, dest, lambda stage: None)
+    copy_pair_verified(source, dest, None, lambda stage: None)
     assert dest.read_bytes() == b"payload"
     assert calls["n"] >= 3  # source + failed verify + retry verify
 

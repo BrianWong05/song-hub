@@ -3,6 +3,7 @@
 Additive-only: nothing on the drive is ever deleted. Every byte written is
 re-read and SHA-256-verified before its final rename (#11)."""
 
+import contextlib
 import os
 import shutil
 import threading
@@ -66,7 +67,8 @@ def plan_export(config: "Config", volume: Volume, track_ids: list[int]) -> Expor
 
     bytes_needed = 0
     for track_id, track in zip(track_ids, tracks):
-        item: dict[str, Any] = {"track_id": track_id, "status": "not_attempted", "lyricless": True}
+        item: dict[str, Any] = {"track_id": track_id, "status": "not_attempted",
+                                "lyricless": True, "detail": None, "bytes": 0}
         if track is None:
             item |= {"action": "missing", "title": "?", "artist": "?"}
             state.items.append(item)
@@ -78,8 +80,11 @@ def plan_export(config: "Config", volume: Volume, track_ids: list[int]) -> Expor
             state.items.append(item)
             continue
         item["lyricless"] = lrc is None
+        item["bytes"] = mp3.stat().st_size + (lrc.stat().st_size if lrc else 0)
         dest_mp3 = _dest(volume, track)
         dest_lrc = dest_mp3.with_suffix(".lrc")
+        # note: pair hashing is O(bytes already on the stick) per plan — fine
+        # for car sticks, revisit if plans ever feel slow on huge drives
         if dest_mp3.exists():
             same_mp3 = file_sha256(dest_mp3) == file_sha256(mp3)
             same_lrc = (
@@ -89,7 +94,7 @@ def plan_export(config: "Config", volume: Volume, track_ids: list[int]) -> Expor
             item["action"] = "already" if same_mp3 and same_lrc else "conflict"
         else:
             item["action"] = "copy"
-            bytes_needed += mp3.stat().st_size + (lrc.stat().st_size if lrc else 0)
+            bytes_needed += item["bytes"]
         item["_track"] = track
         state.items.append(item)
 
@@ -104,26 +109,43 @@ def plan_export(config: "Config", volume: Volume, track_ids: list[int]) -> Expor
     return state
 
 
-def copy_verified(source: Path, dest: Path, on_stage: Callable[[str], None]) -> None:
-    """Temp-stage, flush, re-read, SHA-256-verify, rename. One retry."""
+def stage_verified(source: Path, dest: Path, on_stage: Callable[[str], None]) -> Path:
+    """Copy to a temp name beside dest, flush, re-read, SHA-256-verify.
+    Returns the verified temp path; the caller renames. One retry."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp = dest.parent / f".songhub-tmp-{dest.name}"
     source_sha = file_sha256(source)
+    for attempt in (1, 2):
+        on_stage("copying")
+        with source.open("rb") as src, temp.open("wb") as out:
+            shutil.copyfileobj(src, out)
+            out.flush()
+            os.fsync(out.fileno())
+        on_stage("verifying")
+        if file_sha256(temp) == source_sha:
+            return temp
+        with contextlib.suppress(OSError):
+            temp.unlink()
+    raise CopyVerifyError(dest.name)
+
+
+def copy_pair_verified(mp3_source: Path, mp3_dest: Path, lrc_source: Path | None,
+                       on_stage: Callable[[str], None]) -> None:
+    """Stage and verify the whole pair before either file gets its final name,
+    so a failed LRC can never strand a final-named MP3 (#5: pair unit)."""
+    staged: list[tuple[Path, Path]] = []
     try:
-        for attempt in (1, 2):
-            on_stage("copying")
-            with source.open("rb") as src, temp.open("wb") as out:
-                shutil.copyfileobj(src, out)
-                out.flush()
-                os.fsync(out.fileno())
-            on_stage("verifying")
-            if file_sha256(temp) == source_sha:
-                temp.replace(dest)
-                return
-            temp.unlink(missing_ok=True)
-        raise CopyVerifyError(dest.name)
-    finally:
-        temp.unlink(missing_ok=True)
+        staged.append((stage_verified(mp3_source, mp3_dest, on_stage), mp3_dest))
+        if lrc_source is not None:
+            lrc_dest = mp3_dest.with_suffix(".lrc")
+            staged.append((stage_verified(lrc_source, lrc_dest, on_stage), lrc_dest))
+        for temp, dest in staged:
+            temp.replace(dest)  # verify-then-rename; FAT32 rename is not atomic
+    except BaseException:
+        for temp, _ in staged:
+            with contextlib.suppress(OSError):
+                temp.unlink()
+        raise
 
 
 def run_export(config: "Config", volume: Volume, state: ExportState,
@@ -153,9 +175,7 @@ def run_export(config: "Config", volume: Volume, state: ExportState,
             mp3, lrc = _sources(config, track)
             dest_mp3 = _dest(volume, track)
             try:
-                copy_verified(mp3, dest_mp3, stage)
-                if lrc is not None:
-                    copy_verified(lrc, dest_mp3.with_suffix(".lrc"), stage)
+                copy_pair_verified(mp3, dest_mp3, lrc, stage)
                 item["status"] = "replaced" if action == "conflict" else "exported"
             except CopyVerifyError:
                 item["status"] = "failed"

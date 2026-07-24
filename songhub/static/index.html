@@ -537,8 +537,11 @@ const EXPORT_STATUS_LABELS = {
   exported: "已匯出", already: "已在隨身碟", replaced: "已覆蓋",
   skipped: "已略過", failed: "失敗", not_attempted: "未執行",
 };
-const VOLUME_STATUS_LABELS = { ready: "可以使用", warn_exfat: "exFAT — 請先確認車機支援", unsupported: "格式不支援" };
-let exportVolumes = [];
+const VOLUME_STATUS_LABELS = {
+  ready: "可以使用",
+  warn_exfat: "exFAT — 請先確認車機支援",
+  unsupported: "格式不支援 — 請用系統的磁碟工具格式化為 FAT32（Song Hub 不會代為格式化）",
+};
 
 async function refreshExportTracks() {
   const tracks = (await (await fetch("/api/tracks")).json()).tracks;
@@ -562,7 +565,6 @@ async function refreshExportTracks() {
 
 async function refreshExportVolumes() {
   const payload = await (await fetch("/api/export/volumes")).json();
-  exportVolumes = payload.volumes;
   const box = el("export-volumes");
   box.innerHTML = "";
   box.className = "";
@@ -680,11 +682,17 @@ function renderExportResult(snapshot, volumeId) {
   for (const item of snapshot.items) {
     const row = document.createElement("li");
     row.textContent = `${item.artist} — ${item.title}：${EXPORT_STATUS_LABELS[item.status] || item.status}` +
-      (item.lyricless && item.status === "exported" ? "（未有歌詞，只有音樂）" : "") +
+      (item.lyricless && ["exported", "replaced"].includes(item.status) ? "（未有歌詞，只有音樂）" : "") +
       (item.detail ? ` — ${item.detail}` : "");
     list.append(row);
   }
   box.append(list);
+  if (snapshot.possibly_stale.length) {
+    const stale = document.createElement("div");
+    stale.className = "notice";
+    stale.textContent = "隨身碟上可能是改名前留下的檔案（未被更動，可自行刪除）：" + snapshot.possibly_stale.join("、");
+    box.append(stale);
+  }
   if (snapshot.error) {
     const error = document.createElement("div");
     error.className = "error";
@@ -702,7 +710,7 @@ function renderExportResult(snapshot, volumeId) {
       verdict.className = "";
       refreshExportVolumes();
     } else {
-      verdict.textContent = "尚未退出，請再試一次或使用系統的退出功能。";
+      verdict.textContent = "尚未退出。請使用系統的退出／安全移除功能，確認後再拔出。";
       verdict.className = "warn";
     }
   });
