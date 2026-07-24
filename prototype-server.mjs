@@ -7,14 +7,19 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const port = Number(process.env.PORT || 4173);
 const host = process.env.LAN === "1" ? "0.0.0.0" : "127.0.0.1";
-const route = "/prototype/core-flow";
+const coreRoute = "/prototype/core-flow";
+const lyricsRoute = "/prototype/confirm-lyrics";
 
 const files = {
   "/": "index.html",
-  [route]: "index.html",
-  [`${route}/`]: "index.html",
+  [coreRoute]: "index.html",
+  [`${coreRoute}/`]: "index.html",
+  [lyricsRoute]: "confirm-lyrics.html",
+  [`${lyricsRoute}/`]: "confirm-lyrics.html",
   "/app.js": "app.js",
   "/styles.css": "styles.css",
+  "/confirm-lyrics.js": "confirm-lyrics.js",
+  "/confirm-lyrics.css": "confirm-lyrics.css",
 };
 
 const types = {
@@ -47,7 +52,8 @@ createServer(async (request, response) => {
   });
   response.end(body);
 }).listen(port, host, () => {
-  console.log(`Song Hub prototype: http://localhost:${port}${route}?variant=A`);
+  console.log(`Lyrics prototype: http://localhost:${port}${lyricsRoute}?variant=A`);
+  console.log(`Core-flow source: http://localhost:${port}${coreRoute}?variant=A`);
   if (host === "0.0.0.0") {
     console.log("LAN mode is enabled for prototype review.");
   }
