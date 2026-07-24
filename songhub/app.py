@@ -27,17 +27,22 @@ from songhub.resolver import LyricsCatalog, candidate_display_lines, manual_cand
 from songhub.security import add_security_middleware
 from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256, gather_evidence
 from songhub.source import (
+    DEFAULT_COOKIE_BROWSER,
+    SUPPORTED_COOKIE_BROWSERS,
     SearchResult,
     SourceProvider,
     SourceThrottled,
     VideoNotFound,
     YtDlpProvider,
+    browser_youtube_session,
     ineligible_reason,
     is_long_video,
 )
 from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
 from songhub.volumes import RealVolumeGateway, VolumeGateway
 from songhub.worker import Worker, verify_and_store
+
+YOUTUBE_COOKIES_KEY = "youtube.cookies_browser"
 
 VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
 SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
@@ -76,6 +81,18 @@ class ConfirmRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     password: str
+
+
+class YoutubeCookiesRequest(BaseModel):
+    enabled: bool
+    browser: str = DEFAULT_COOKIE_BROWSER
+
+    @field_validator("browser")
+    @classmethod
+    def known_browser(cls, value: str) -> str:
+        if value not in SUPPORTED_COOKIE_BROWSERS:
+            raise ValueError(f"不支援的瀏覽器：{value}")
+        return value
 
 
 class ManualLyricsRequest(BaseModel):
@@ -122,7 +139,11 @@ def create_app(config: Config) -> FastAPI:
     config.library_dir.mkdir(parents=True, exist_ok=True)
     init_db(config.db_path)
 
-    source = config.source_provider or YtDlpProvider()
+    def cookies_browser() -> str | None:
+        with db.connect(config.db_path) as connection:
+            return db.get_setting(connection, YOUTUBE_COOKIES_KEY)
+
+    source = config.source_provider or YtDlpProvider(cookies_browser=cookies_browser)
     broadcaster = Broadcaster()
     aligner = SpeechAligner(worker_cmd=config.stt_worker_cmd,
                             restart_backoffs=config.stt_restart_backoffs)
@@ -231,7 +252,27 @@ def create_app(config: Config) -> FastAPI:
                 "enabled": config.lan_enabled,
                 "password_protected": auth_required,
             },
+            # cheap: a settings read. The signed-in probe decrypts the browser
+            # cookie store (and can prompt for Keychain), so it lives behind
+            # /api/youtube/session and is never run by this polled endpoint.
+            "youtube": {
+                "cookies_enabled": cookies_browser() is not None,
+                "browser": cookies_browser() or DEFAULT_COOKIE_BROWSER,
+            },
         }
+
+    @app.get("/api/youtube/session")
+    def youtube_session() -> dict[str, object]:
+        return browser_youtube_session(cookies_browser() or DEFAULT_COOKIE_BROWSER)
+
+    @app.post("/api/settings/youtube-cookies")
+    def set_youtube_cookies(request: YoutubeCookiesRequest) -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            if request.enabled:
+                db.set_setting(connection, YOUTUBE_COOKIES_KEY, request.browser)
+            else:
+                db.delete_setting(connection, YOUTUBE_COOKIES_KEY)
+        return {"cookies_enabled": request.enabled, "browser": request.browser}
 
     @app.get("/api/search")
     def search(q: str) -> dict[str, object]:

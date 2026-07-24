@@ -44,6 +44,34 @@ def raise_for_download_error(error: Exception, context: str) -> None:
 ProgressCallback = Callable[[float | None, float | None], None]
 
 
+SUPPORTED_COOKIE_BROWSERS = ("chrome", "safari", "firefox", "edge", "brave")
+DEFAULT_COOKIE_BROWSER = "chrome"
+# names only — a signed-in YouTube session sets at least one of these
+YOUTUBE_AUTH_COOKIES = frozenset({"SID", "SAPISID", "__Secure-1PSID", "__Secure-3PSID", "LOGIN_INFO"})
+
+
+def _extract_browser_cookies(browser: str) -> Any:
+    from yt_dlp.cookies import extract_cookies_from_browser
+
+    return extract_cookies_from_browser(browser)
+
+
+def browser_youtube_session(browser: str = DEFAULT_COOKIE_BROWSER) -> dict[str, Any]:
+    """Whether `browser` holds a signed-in YouTube session.
+
+    Presence-only: cookie *names* decide the answer. Values are never read,
+    returned, logged, or stored anywhere by Song Hub.
+    """
+    try:
+        jar = _extract_browser_cookies(browser)
+        names = {cookie.name for cookie in jar if "youtube.com" in (cookie.domain or "")}
+    except Exception as error:
+        return {"browser": browser, "available": False, "signed_in": False,
+                "detail": str(error)[:200]}
+    return {"browser": browser, "available": True,
+            "signed_in": bool(YOUTUBE_AUTH_COOKIES & names), "detail": None}
+
+
 @dataclass(frozen=True)
 class SearchResult:
     video_id: str
@@ -91,8 +119,18 @@ def is_long_video(result: SearchResult) -> bool:
 
 
 class YtDlpProvider:
+    def __init__(self, cookies_browser: Callable[[], str | None] | None = None) -> None:
+        # read per call, so the toggle takes effect without a restart
+        self._cookies_browser = cookies_browser or (lambda: None)
+
     def _options(self) -> dict[str, Any]:
-        return {"quiet": True, "no_warnings": True, "socket_timeout": 15}
+        options: dict[str, Any] = {"quiet": True, "no_warnings": True, "socket_timeout": 15}
+        browser = self._cookies_browser()
+        if browser:
+            # yt-dlp reads the browser's jar at request time; Song Hub never
+            # copies, persists, or logs the cookies themselves
+            options["cookiesfrombrowser"] = (browser, None, None, None)
+        return options
 
     def _entry(self, info: dict[str, Any]) -> SearchResult:
         thumbnails = info.get("thumbnails") or []
