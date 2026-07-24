@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import shutil
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
@@ -21,8 +22,8 @@ from songhub.metadata import prefill, titles_look_similar
 from songhub.pipeline import read_embedded_art, tag_mp3
 from songhub.preflight import check_ffmpeg
 from songhub.resolver import LyricsCatalog, candidate_display_lines, manual_candidate
-from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256
 from songhub.security import add_security_middleware
+from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256, gather_evidence
 from songhub.source import (
     SearchResult,
     SourceProvider,
@@ -63,6 +64,22 @@ class MetadataFields(BaseModel):
 
 class JobRequest(MetadataFields):
     video_id: str = Field(pattern=VIDEO_ID_RE.pattern)
+
+
+class ConfirmRequest(BaseModel):
+    candidate_id: int
+    offset: float = 0.0
+
+
+class ManualLyricsRequest(BaseModel):
+    text: str
+
+    @field_validator("text")
+    @classmethod
+    def require_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("請先貼上歌詞內容")
+        return value
 
 
 @dataclass
@@ -219,9 +236,7 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/api/tracks/{track_id}/lyrics")
     def track_lyrics(track_id: int) -> dict[str, object]:
         with db.connect(config.db_path) as connection:
-            track = db.get_track(connection, track_id)
-            if track is None:
-                raise HTTPException(status_code=404, detail="找不到這個曲目。")
+            track = _track_or_404(connection, track_id)
             candidates = db.list_lyrics_candidates(connection, track_id)
         for candidate in candidates:
             candidate["lines"] = [
@@ -230,11 +245,7 @@ def create_app(config: Config) -> FastAPI:
             ]
         return {"lyrics_status": track["lyrics_status"], "candidates": candidates}
 
-    class ConfirmRequest(BaseModel):
-        candidate_id: int
-        offset: float = 0.0
-
-    def _track_or_404(connection: Any, track_id: int) -> dict[str, Any]:
+    def _track_or_404(connection: sqlite3.Connection, track_id: int) -> dict[str, Any]:
         track = db.get_track(connection, track_id)
         if track is None:
             raise HTTPException(status_code=404, detail="找不到這個曲目。")
@@ -252,33 +263,27 @@ def create_app(config: Config) -> FastAPI:
             if candidate is None:
                 raise HTTPException(status_code=404, detail="找不到這份歌詞候選。")
             lines = candidate_display_lines(candidate["source_type"], candidate["original_text"])
-            lrc = format_lrc(lines, request.offset, track["title"], track["artist"])
-            (config.data_dir / track["path"]).with_suffix(".lrc").write_text(lrc, encoding="utf-8")
             db.update_lyrics_candidate(connection, candidate["id"],
                                        verdict="verified", applied_offset=request.offset)
             db.update_track(connection, track_id, lyrics_status="verified", lyrics_declined=0)
             track = _track_or_404(connection, track_id)
+        # file write after the transaction commits: a failed commit must not
+        # leave a Lyrics File for a track never marked verified
+        lrc = format_lrc(lines, request.offset, track["title"], track["artist"])
+        (config.data_dir / track["path"]).with_suffix(".lrc").write_text(lrc, encoding="utf-8")
         return {"track": track}
 
     def _clear_lyrics(track_id: int, declined: int) -> dict[str, object]:
         with db.connect(config.db_path) as connection:
             track = _track_or_404(connection, track_id)
-            lrc = (config.data_dir / track["path"]).with_suffix(".lrc")
-            if lrc.exists():
-                lrc.unlink()
             db.update_track(connection, track_id, lyrics_status="missing", lyrics_declined=declined)
             track = _track_or_404(connection, track_id)
+        # delete after commit so a failed commit can't leave a verified track
+        # without its Lyrics File
+        lrc = (config.data_dir / track["path"]).with_suffix(".lrc")
+        if lrc.exists():
+            lrc.unlink()
         return {"track": track}
-
-    class ManualLyricsRequest(BaseModel):
-        text: str
-
-        @field_validator("text")
-        @classmethod
-        def require_content(cls, value: str) -> str:
-            if not value.strip():
-                raise ValueError("請先貼上歌詞內容")
-            return value
 
     @app.post("/api/tracks/{track_id}/lyrics/manual")
     def manual_lyrics(track_id: int, request: ManualLyricsRequest) -> dict[str, object]:
@@ -291,10 +296,16 @@ def create_app(config: Config) -> FastAPI:
             resolution = "needs_review"
             observations = None
             if mp3.is_file():
-                with db.connect(config.db_path) as connection:
-                    observations = db.get_stt_evidence(connection, track["video_id"], file_sha256(mp3))
+                if config.stt_enabled:
+                    # no manual exemption: cache-first evidence, running the
+                    # resident aligner when needed — the same path as the pipeline
+                    observations = gather_evidence(config.db_path, track["video_id"], mp3,
+                                                   aligner, timeout=config.stt_timeout)
+                else:
+                    with db.connect(config.db_path) as connection:
+                        observations = db.get_stt_evidence(
+                            connection, track["video_id"], file_sha256(mp3))
             if observations:
-                # no manual exemption: the same verification path as any source
                 confidence = verify_and_store(
                     config, track["title"], track["artist"], mp3, candidate, candidate_id, observations,
                 )
@@ -302,8 +313,12 @@ def create_app(config: Config) -> FastAPI:
                     resolution = "verified"
             with db.connect(config.db_path) as connection:
                 db.update_track(connection, track_id, lyrics_status=resolution, lyrics_declined=0)
-        with db.connect(config.db_path) as connection:
-            track = _track_or_404(connection, track_id)
+                track = _track_or_404(connection, track_id)
+            if resolution != "verified":
+                # a superseded verified Lyrics File must not linger on disk
+                stale = mp3.with_suffix(".lrc")
+                if stale.exists():
+                    stale.unlink()
         return {"track": track, "candidate_id": candidate_id}
 
     @app.post("/api/tracks/{track_id}/lyrics/keep-without")
@@ -317,8 +332,8 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/api/tracks/{track_id}/audio")
     def track_audio(track_id: int) -> FileResponse:
         with db.connect(config.db_path) as connection:
-            track = db.get_track(connection, track_id)
-        if track is None or not (config.data_dir / track["path"]).is_file():
+            track = _track_or_404(connection, track_id)
+        if not (config.data_dir / track["path"]).is_file():
             raise HTTPException(status_code=404, detail="找不到音訊檔案。")
         return FileResponse(config.data_dir / track["path"], media_type="audio/mpeg")
 

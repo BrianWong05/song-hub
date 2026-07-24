@@ -359,9 +359,10 @@ function renderConfirm(box, track, payload, index = null) {
     const candidate = synced[current];
     let offset = candidate.applied_offset ?? 0;
 
+    const SOURCE_LABELS = { captions: "影片字幕", lrclib_get: "歌詞資料庫", lrclib_search: "歌詞資料庫（搜尋）", manual: "手動貼上" };
     const head = document.createElement("div");
     head.className = "muted";
-    head.textContent = `來源：${candidate.source_type}` +
+    head.textContent = `來源：${SOURCE_LABELS[candidate.source_type] || candidate.source_type}` +
       (candidate.reason ? ` · ${candidate.reason}` : "") +
       (candidate.converted ? " · 已轉換為繁體" : "");
     box.append(head);

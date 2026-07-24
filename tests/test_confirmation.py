@@ -1,5 +1,5 @@
 from songhub import db
-from tests.conftest import seed_track  # noqa: F401 — re-exported for fixtures below
+from songhub.speech import file_sha256
 from tests.test_library import seed_track_with_file
 
 HEADERS = {"X-SongHub": "1"}
@@ -87,14 +87,7 @@ def test_mark_missing_is_distinct_from_declining(client, config):
     assert refreshed["lyrics_declined"] == 0
 
 
-def seed_missing_track(config):
-    track = seed_track_with_file(config)
-    return track
-
-
 def seed_matching_evidence(config, track, offset=2.5):
-    from songhub.speech import file_sha256
-
     mp3 = config.data_dir / track["path"]
     observations = [
         {"start": 10 + 7 * index + offset, "end": 14 + 7 * index + offset, "text": text}
@@ -113,7 +106,7 @@ def paste(client, track_id, text):
 
 
 def test_pasted_lrc_with_cached_evidence_takes_the_full_verification_path(client, config):
-    track = seed_missing_track(config)
+    track = seed_track_with_file(config)
     seed_matching_evidence(config, track)
     response = paste(client, track["id"], LRC_ORIGINAL)
     assert response.status_code == 200
@@ -128,7 +121,7 @@ def test_pasted_lrc_with_cached_evidence_takes_the_full_verification_path(client
 
 
 def test_pasted_lrc_without_evidence_lands_needs_review(client, config):
-    track = seed_missing_track(config)
+    track = seed_track_with_file(config)
     response = paste(client, track["id"], LRC_ORIGINAL)
     assert response.status_code == 200
     refreshed = client.get("/api/tracks").json()["tracks"][0]
@@ -137,7 +130,7 @@ def test_pasted_lrc_without_evidence_lands_needs_review(client, config):
 
 
 def test_pasted_plain_text_is_stored_untimed_and_stays_missing(client, config):
-    track = seed_missing_track(config)
+    track = seed_track_with_file(config)
     response = paste(client, track["id"], "城市燈光在窗邊慢慢退後\n熟悉旋律陪我走過夜色")
     assert response.status_code == 200
     refreshed = client.get("/api/tracks").json()["tracks"][0]
@@ -148,7 +141,7 @@ def test_pasted_plain_text_is_stored_untimed_and_stays_missing(client, config):
 
 
 def test_pasted_empty_text_is_rejected(client, config):
-    track = seed_missing_track(config)
+    track = seed_track_with_file(config)
     assert paste(client, track["id"], "   ").status_code == 422
 
 
