@@ -4,11 +4,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 from songhub.app import Config, create_app
+from tests.fake_source import FakeSourceProvider
 
 
 @pytest.fixture
-def config(tmp_path):
-    return Config(data_dir=tmp_path / "home")
+def source(request):
+    return FakeSourceProvider(getattr(request, "param", None))
+
+
+@pytest.fixture
+def config(tmp_path, source):
+    return Config(data_dir=tmp_path / "home", source_provider=source)
 
 
 @pytest.fixture

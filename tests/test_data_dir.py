@@ -6,7 +6,7 @@ def test_first_run_creates_library_and_database(client, config):
     assert config.db_path.is_file()
     with sqlite3.connect(config.db_path) as connection:
         version = connection.execute("SELECT version FROM schema_version").fetchone()[0]
-    assert version == 1
+    assert version == 2
 
 
 def test_second_run_preserves_existing_database(config, tmp_path):

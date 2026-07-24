@@ -5,43 +5,205 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Song Hub — 廣東歌收藏工具</title>
 <style>
+  * { box-sizing: border-box; }
   body { font-family: system-ui, -apple-system, "PingFang TC", sans-serif; margin: 0; background: #faf7f2; color: #1c1a17; }
-  header { padding: 1.5rem 2rem; border-bottom: 1px solid #e8e2d8; }
-  h1 { margin: 0; font-size: 1.4rem; }
-  h1 small { display: block; font-size: 0.85rem; font-weight: normal; color: #6b645a; margin-top: 0.25rem; }
-  main { padding: 2rem; }
-  #status { max-width: 34rem; border: 1px solid #e8e2d8; border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
-  #status h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+  header { padding: 1.25rem 2rem; border-bottom: 1px solid #e8e2d8; display: flex; justify-content: space-between; align-items: center; }
+  h1 { margin: 0; font-size: 1.3rem; }
+  h1 small { display: block; font-size: 0.8rem; font-weight: normal; color: #6b645a; margin-top: 0.2rem; }
+  main { padding: 1.5rem 2rem; max-width: 60rem; margin: 0 auto; }
+  section { margin-bottom: 1.5rem; }
+  h2 { font-size: 1rem; margin: 0 0 0.6rem; }
+  .card { border: 1px solid #e8e2d8; border-radius: 10px; background: #fff; padding: 1rem 1.25rem; }
   .warn { color: #9a4b00; }
+  .error { color: #a33; }
+  .muted { color: #6b645a; font-size: 0.85rem; }
   code { background: #f3efe8; padding: 0.15rem 0.4rem; border-radius: 4px; }
+  form.search { display: flex; gap: 0.5rem; }
+  input, button { font: inherit; }
+  input[type=text] { flex: 1; padding: 0.55rem 0.75rem; border: 1px solid #d8d0c2; border-radius: 8px; background: #fff; }
+  button { padding: 0.55rem 1rem; border: none; border-radius: 8px; background: #1c1a17; color: #fff; cursor: pointer; }
+  button.secondary { background: #eee7db; color: #1c1a17; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  ul.results { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+  ul.results li { display: flex; gap: 0.9rem; align-items: center; border: 1px solid #e8e2d8; border-radius: 10px; background: #fff; padding: 0.6rem 0.9rem; }
+  ul.results img { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; background: #eee; }
+  .result-main { flex: 1; min-width: 0; }
+  .result-title { font-weight: 600; }
+  .badge { display: inline-block; font-size: 0.75rem; border-radius: 999px; padding: 0.1rem 0.6rem; margin-left: 0.4rem; }
+  .badge.blocked { background: #f6e3e0; color: #a33; }
+  .badge.long { background: #fbeed8; color: #9a4b00; }
+  .badge.owned { background: #e2efe2; color: #2c6e2c; }
+  #confirm-panel label { display: block; margin: 0.6rem 0 0.2rem; font-size: 0.9rem; }
+  #confirm-panel input { width: 100%; padding: 0.5rem 0.7rem; border: 1px solid #d8d0c2; border-radius: 8px; }
+  .actions { margin-top: 1rem; display: flex; gap: 0.6rem; }
+  #queue li { padding: 0.4rem 0; border-bottom: 1px dashed #e8e2d8; }
+  .notice { background: #fbf4e4; border: 1px solid #eadfc0; border-radius: 8px; padding: 0.6rem 0.9rem; margin-top: 0.75rem; font-size: 0.9rem; }
 </style>
 </head>
 <body>
 <header>
   <h1>Song Hub<small>廣東歌收藏工具</small></h1>
+  <span id="ffmpeg-status" class="muted">檢查中…</span>
 </header>
 <main>
-  <section id="status">
-    <h2>狀態</h2>
-    <p id="ffmpeg-status">檢查中…</p>
+  <section>
+    <h2>第一步 · 找歌曲</h2>
+    <form class="search" id="search-form">
+      <input type="text" id="query" placeholder="輸入歌名、歌手，或貼上 YouTube 連結" autocomplete="off" autofocus>
+      <button type="submit">搜尋</button>
+    </form>
+    <p id="search-error" class="error" hidden></p>
+    <ul class="results" id="results"></ul>
+  </section>
+
+  <section id="confirm-panel" class="card" hidden>
+    <h2>確認歌曲資料</h2>
+    <p class="muted">確認一次即為準；之後檔名、標籤、歌詞搜尋都以此為準。</p>
+    <div id="confirm-warnings"></div>
+    <label for="f-title">歌名</label>
+    <input type="text" id="f-title">
+    <label for="f-artist">歌手</label>
+    <input type="text" id="f-artist">
+    <label for="f-album">專輯（可留空）</label>
+    <input type="text" id="f-album">
+    <div class="actions">
+      <button id="confirm-download">確認下載</button>
+      <button class="secondary" id="confirm-cancel">返回</button>
+    </div>
+    <p id="confirm-error" class="error" hidden></p>
+  </section>
+
+  <section>
+    <h2>下載佇列</h2>
+    <ul id="queue" class="muted"></ul>
   </section>
 </main>
 <script>
-fetch("/api/status")
-  .then((response) => response.json())
-  .then((status) => {
-    const el = document.getElementById("ffmpeg-status");
-    if (status.ffmpeg.present) {
-      el.textContent = "ffmpeg 已就緒（" + status.ffmpeg.version + "）";
-    } else {
-      el.className = "warn";
-      el.innerHTML = "找不到 ffmpeg，下載功能暫停。請在終端機執行：<code>" +
-        status.ffmpeg.install_hint + "</code>，完成後重新整理此頁。";
-    }
-  })
-  .catch(() => {
-    document.getElementById("ffmpeg-status").textContent = "無法取得狀態。";
-  });
+const HEADERS = { "X-SongHub": "1", "Content-Type": "application/json" };
+let selected = null;
+
+function el(id) { return document.getElementById(id); }
+
+function formatDuration(seconds) {
+  if (seconds == null) return "";
+  const m = Math.floor(seconds / 60), s = String(seconds % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+fetch("/api/status").then(r => r.json()).then(status => {
+  const badge = el("ffmpeg-status");
+  if (status.ffmpeg.present) {
+    badge.textContent = "ffmpeg 已就緒";
+  } else {
+    badge.className = "warn";
+    badge.innerHTML = "找不到 ffmpeg，下載暫停 — 請執行 <code>" + status.ffmpeg.install_hint + "</code>";
+  }
+});
+
+el("search-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const q = el("query").value.trim();
+  if (!q) return;
+  el("search-error").hidden = true;
+  el("results").innerHTML = "";
+  const response = await fetch("/api/search?q=" + encodeURIComponent(q));
+  const body = await response.json();
+  if (!response.ok) {
+    el("search-error").textContent = body.detail;
+    el("search-error").hidden = false;
+    return;
+  }
+  for (const result of body.results) renderResult(result);
+});
+
+function renderResult(result) {
+  const item = document.createElement("li");
+  const img = document.createElement("img");
+  if (result.thumbnail_url) img.src = result.thumbnail_url;
+  const info = document.createElement("div");
+  info.className = "result-main";
+  const title = document.createElement("div");
+  title.className = "result-title";
+  title.textContent = result.title;
+  if (!result.eligible) title.innerHTML += ' <span class="badge blocked">' + result.ineligible_reason + "</span>";
+  if (result.long_video_warning) title.innerHTML += ' <span class="badge long">片長偏長，可能是演唱會或合輯</span>';
+  if (result.in_library_track_id) title.innerHTML += ' <span class="badge owned">已在曲庫</span>';
+  const meta = document.createElement("div");
+  meta.className = "muted";
+  meta.textContent = result.channel + "　" + formatDuration(result.duration_seconds);
+  info.append(title, meta);
+  const pick = document.createElement("button");
+  if (result.in_library_track_id) {
+    pick.textContent = "已在曲庫";
+    pick.disabled = true;
+  } else if (!result.eligible) {
+    pick.textContent = "無法選擇";
+    pick.disabled = true;
+  } else {
+    pick.textContent = "選擇";
+    pick.addEventListener("click", () => openConfirm(result));
+  }
+  item.append(img, info, pick);
+  el("results").append(item);
+}
+
+function openConfirm(result) {
+  selected = result;
+  el("f-title").value = result.prefill.title;
+  el("f-artist").value = result.prefill.artist;
+  el("f-album").value = "";
+  const warnings = el("confirm-warnings");
+  warnings.innerHTML = "";
+  if (result.long_video_warning) {
+    warnings.innerHTML += '<div class="notice">這部影片超過 20 分鐘，可能是演唱會或合輯 — 仍可繼續。</div>';
+  }
+  for (const similar of result.similar_in_library) {
+    warnings.innerHTML += '<div class="notice">曲庫已有相近歌曲：' + similar.artist + "《" + similar.title + "》 — 不同版本可以並存。</div>";
+  }
+  el("confirm-error").hidden = true;
+  el("confirm-panel").hidden = false;
+  el("f-title").focus();
+}
+
+el("confirm-cancel").addEventListener("click", () => { el("confirm-panel").hidden = true; selected = null; });
+
+el("confirm-download").addEventListener("click", async () => {
+  if (!selected) return;
+  const body = {
+    video_id: selected.video_id,
+    title: el("f-title").value,
+    artist: el("f-artist").value,
+    album: el("f-album").value,
+  };
+  const response = await fetch("/api/jobs", { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+  const payload = await response.json();
+  if (!response.ok) {
+    el("confirm-error").textContent = typeof payload.detail === "string" ? payload.detail : "請確認歌名與歌手均已填寫。";
+    el("confirm-error").hidden = false;
+    return;
+  }
+  el("confirm-panel").hidden = true;
+  selected = null;
+  refreshQueue();
+});
+
+async function refreshQueue() {
+  const response = await fetch("/api/jobs");
+  const body = await response.json();
+  const queue = el("queue");
+  queue.innerHTML = "";
+  if (!body.jobs.length) {
+    queue.innerHTML = "<li>目前沒有下載工作。</li>";
+    return;
+  }
+  for (const job of body.jobs) {
+    const item = document.createElement("li");
+    item.textContent = `${job.artist} — ${job.title}（${job.status === "queued" ? "排隊中" : job.status}）`;
+    queue.append(item);
+  }
+}
+
+refreshQueue();
 </script>
 </body>
 </html>

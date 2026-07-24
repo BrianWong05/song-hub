@@ -3,19 +3,53 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, field_validator
 
+from songhub import db
 from songhub.db import init_db
+from songhub.metadata import prefill, titles_look_similar
 from songhub.preflight import check_ffmpeg
 from songhub.security import add_security_middleware
+from songhub.source import (
+    SearchResult,
+    SourceProvider,
+    SourceThrottled,
+    VideoNotFound,
+    YtDlpProvider,
+    ineligible_reason,
+    is_long_video,
+)
+from songhub.urls import UnsupportedUrl, parse_pasted_url
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_PORT = 8356
+
+
+class JobRequest(BaseModel):
+    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
+    title: str
+    artist: str
+    album: str = ""
+
+    @field_validator("title", "artist")
+    @classmethod
+    def require_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("必填欄位不可空白")
+        return value
+
+    @field_validator("album")
+    @classmethod
+    def strip_album(cls, value: str) -> str:
+        return value.strip()
 
 
 @dataclass
 class Config:
     data_dir: Path
     allowed_hosts: frozenset[str] = field(default_factory=lambda: frozenset({"localhost", "127.0.0.1"}))
+    source_provider: SourceProvider | None = None
 
     @property
     def library_dir(self) -> Path:
@@ -32,6 +66,31 @@ def create_app(config: Config) -> FastAPI:
 
     app = FastAPI(title="Song Hub")
     add_security_middleware(app, config.allowed_hosts)
+    source = config.source_provider or YtDlpProvider()
+
+    def result_payload(result: SearchResult) -> dict[str, object]:
+        reason = ineligible_reason(result)
+        suggested = prefill(result)
+        with db.connect(config.db_path) as connection:
+            existing = db.find_track(connection, result.video_id)
+            similar = [
+                {"id": track["id"], "title": track["title"], "artist": track["artist"]}
+                for track in db.list_tracks(connection)
+                if track["video_id"] != result.video_id and titles_look_similar(suggested["title"], track["title"])
+            ]
+        return {
+            "in_library_track_id": existing["id"] if existing else None,
+            "similar_in_library": similar,
+            "video_id": result.video_id,
+            "title": result.title,
+            "channel": result.channel,
+            "duration_seconds": result.duration_seconds,
+            "thumbnail_url": result.thumbnail_url,
+            "eligible": reason is None,
+            "ineligible_reason": reason,
+            "long_video_warning": is_long_video(result),
+            "prefill": suggested,
+        }
 
     @app.get("/")
     def shell() -> FileResponse:
@@ -41,12 +100,51 @@ def create_app(config: Config) -> FastAPI:
     def status() -> dict[str, object]:
         return {"app": "songhub", "ffmpeg": asdict(check_ffmpeg())}
 
-    @app.post("/api/jobs", status_code=501)
-    def create_job() -> dict[str, str]:
+    @app.get("/api/search")
+    def search(q: str) -> dict[str, object]:
+        try:
+            video_id = parse_pasted_url(q)
+        except UnsupportedUrl:
+            raise HTTPException(status_code=400, detail="無法辨識的連結。請貼上公開 YouTube 影片連結，或輸入歌名、歌手搜尋。")
+        if video_id is not None:
+            try:
+                results = [source.video_info(video_id)]
+            except VideoNotFound:
+                raise HTTPException(status_code=404, detail="找不到這部影片，可能已被移除或設為私人。")
+            except SourceThrottled:
+                raise HTTPException(status_code=503, detail="YouTube 暫時限制了這部電腦的查詢，請稍後再試。")
+        else:
+            results = source.search(q)
+        return {"results": [result_payload(result) for result in results]}
+
+    @app.post("/api/jobs", status_code=201)
+    def create_job(request: JobRequest) -> dict[str, object]:
         ffmpeg = check_ffmpeg()
         if not ffmpeg.present:
             raise HTTPException(status_code=503, detail=f"找不到 ffmpeg，無法開始下載。請先執行：{ffmpeg.install_hint}")
-        # ponytail: placeholder until ticket #16 implements Download Jobs
-        return {"detail": "尚未實作"}
+        try:
+            info = source.video_info(request.video_id)
+        except VideoNotFound:
+            raise HTTPException(status_code=404, detail="找不到這部影片，可能已被移除或設為私人。")
+        except SourceThrottled:
+            # ponytail: throttled metadata fetch queues anyway — the job-run
+            # re-check (#17) is the enforcing eligibility gate.
+            info = None
+        if info is not None:
+            reason = ineligible_reason(info)
+            if reason is not None:
+                raise HTTPException(status_code=422, detail=reason)
+        with db.connect(config.db_path) as connection:
+            if db.find_track(connection, request.video_id):
+                raise HTTPException(status_code=409, detail="這個影片已在曲庫，無需重新下載。")
+            if db.find_active_job(connection, request.video_id):
+                raise HTTPException(status_code=409, detail="這個影片已在佇列中。")
+            job = db.insert_job(connection, request.video_id, request.title, request.artist, request.album)
+        return {"job": job}
+
+    @app.get("/api/jobs")
+    def jobs() -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            return {"jobs": db.list_jobs(connection)}
 
     return app

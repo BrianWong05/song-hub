@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
+    "yt-dlp>=2026.1.1",
 ]
 
 [project.scripts]
@@ -28,6 +29,11 @@ packages = ["songhub"]
 [tool.mypy]
 strict = true
 files = ["songhub"]
+
+[[tool.mypy.overrides]]
+module = "yt_dlp.*"
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
