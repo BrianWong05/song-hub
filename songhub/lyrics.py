@@ -34,6 +34,18 @@ def parse_lrc(text: str) -> list[LyricsLine]:
     return lines
 
 
+def format_lrc(lines: list[LyricsLine], offset: float, title: str, artist: str) -> str:
+    """Corrected Lyrics File content: standard LRC metadata + shifted times."""
+    out = [f"[ti:{title}]", f"[ar:{artist}]"]
+    for line in lines:
+        if line.time_seconds is None:
+            continue
+        corrected = max(line.time_seconds + offset, 0.0)
+        minutes, seconds = divmod(corrected, 60)
+        out.append(f"[{int(minutes):02d}:{seconds:05.2f}]{line.text}")
+    return "\n".join(out) + "\n"
+
+
 def parse_vtt(text: str) -> list[LyricsLine]:
     lines: list[LyricsLine] = []
     current_time: float | None = None

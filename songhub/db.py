@@ -63,6 +63,18 @@ MIGRATIONS: list[list[str]] = [
             PRIMARY KEY (video_id, audio_sha256)
         )""",
     ],
+    # v7 — Alignment Verifier verdicts on Lyrics Candidates
+    [
+        "ALTER TABLE lyrics_candidates ADD COLUMN verdict TEXT",
+        "ALTER TABLE lyrics_candidates ADD COLUMN reason TEXT",
+        "ALTER TABLE lyrics_candidates ADD COLUMN fitted_offset REAL",
+        "ALTER TABLE lyrics_candidates ADD COLUMN fitted_scale REAL",
+        "ALTER TABLE lyrics_candidates ADD COLUMN similarity REAL",
+        "ALTER TABLE lyrics_candidates ADD COLUMN anchor_count INTEGER",
+        "ALTER TABLE lyrics_candidates ADD COLUMN span REAL",
+        "ALTER TABLE lyrics_candidates ADD COLUMN residual_fraction REAL",
+        "ALTER TABLE lyrics_candidates ADD COLUMN preview_anchors TEXT",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -184,10 +196,11 @@ def delete_track(connection: sqlite3.Connection, track_id: int) -> None:
 
 
 def replace_lyrics_candidates(connection: sqlite3.Connection, track_id: int,
-                              candidates: list[dict[str, Any]]) -> None:
+                              candidates: list[dict[str, Any]]) -> list[int]:
     connection.execute("DELETE FROM lyrics_candidates WHERE track_id = ?", (track_id,))
+    ids = []
     for candidate in candidates:
-        connection.execute(
+        cursor = connection.execute(
             """INSERT INTO lyrics_candidates
                (track_id, source_type, source_id, synchronized, original_text, display_text, converted)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -195,14 +208,26 @@ def replace_lyrics_candidates(connection: sqlite3.Connection, track_id: int,
              int(candidate["synchronized"]), candidate["original_text"],
              candidate["display_text"], int(candidate["converted"])),
         )
+        ids.append(int(cursor.lastrowid or 0))
+    return ids
+
+
+def update_lyrics_candidate(connection: sqlite3.Connection, candidate_id: int, **fields: Any) -> None:
+    _update(connection, "lyrics_candidates", candidate_id, fields)
 
 
 def list_lyrics_candidates(connection: sqlite3.Connection, track_id: int) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT * FROM lyrics_candidates WHERE track_id = ? ORDER BY id", (track_id,)
     ).fetchall()
-    return [dict(row) | {"synchronized": bool(row["synchronized"]), "converted": bool(row["converted"])}
-            for row in rows]
+    return [
+        dict(row) | {
+            "synchronized": bool(row["synchronized"]),
+            "converted": bool(row["converted"]),
+            "preview_anchors": json.loads(row["preview_anchors"]) if row["preview_anchors"] else [],
+        }
+        for row in rows
+    ]
 
 
 def mark_running_jobs_interrupted(connection: sqlite3.Connection) -> None:

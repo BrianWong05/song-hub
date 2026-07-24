@@ -48,3 +48,21 @@ def test_parse_vtt_extracts_start_times_and_strips_tags():
 def test_parsers_tolerate_junk():
     assert parse_lrc("not lrc at all") == []
     assert parse_vtt("WEBVTT\n\ngarbage without timing") == []
+
+
+def test_format_lrc_applies_offset_and_metadata():
+    from songhub.lyrics import LyricsLine, format_lrc
+
+    lines = [LyricsLine(52.1, "城市燈光在窗邊慢慢退後"), LyricsLine(59.0, "熟悉旋律陪我走過夜色")]
+    text = format_lrc(lines, offset=2.5, title="喜帖街", artist="謝安琪")
+    assert text.splitlines()[0] == "[ti:喜帖街]"
+    assert text.splitlines()[1] == "[ar:謝安琪]"
+    assert "[00:54.60]城市燈光在窗邊慢慢退後" in text
+    assert "[01:01.50]熟悉旋律陪我走過夜色" in text
+
+
+def test_format_lrc_clamps_negative_times_to_zero():
+    from songhub.lyrics import LyricsLine, format_lrc
+
+    text = format_lrc([LyricsLine(1.0, "早了")], offset=-5.0, title="t", artist="a")
+    assert "[00:00.00]早了" in text

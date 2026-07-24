@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -6,10 +7,13 @@ from typing import TYPE_CHECKING, Any
 from songhub import db
 from songhub.events import Broadcaster
 from songhub.lrclib import LrclibClient
+from songhub.lyrics import LyricsLine, format_lrc, parse_lrc, parse_vtt
+from songhub.normalize import is_non_lyric_cue, to_traditional
 from songhub.pipeline import JobFailure, WorkerCancelled, probe_duration, run_job
 from songhub.resolver import resolve_candidates
 from songhub.source import SourceProvider
 from songhub.speech import Aligner, gather_evidence
+from songhub.verify import verify
 
 if TYPE_CHECKING:
     from songhub.app import Config
@@ -60,19 +64,59 @@ class Worker:
         except Exception:
             resolution, candidates = "missing", []
         with db.connect(self.config.db_path) as connection:
-            db.replace_lyrics_candidates(connection, track_id, candidates)
-            db.update_track(connection, track_id, lyrics_status=resolution)
+            candidate_ids = db.replace_lyrics_candidates(connection, track_id, candidates)
         if (
             self.config.stt_enabled
             and self.aligner is not None
             and any(candidate["synchronized"] for candidate in candidates)
         ):
             try:
-                # evidence for #21's verification; failure degrades silently
-                gather_evidence(self.config.db_path, job["video_id"], mp3,
-                                self.aligner, timeout=self.config.stt_timeout)
+                observations = gather_evidence(self.config.db_path, job["video_id"], mp3,
+                                               self.aligner, timeout=self.config.stt_timeout)
+                if observations:
+                    resolution = self._verify_candidates(job, mp3, candidates, candidate_ids, observations)
+            except WorkerCancelled:
+                raise
             except Exception:
-                pass
+                pass  # evidence/verification failure keeps the candidate-only resolution
+        with db.connect(self.config.db_path) as connection:
+            db.update_track(connection, track_id, lyrics_status=resolution)
+
+    def _verify_candidates(self, job: dict[str, Any], mp3: Path, candidates: list[dict[str, Any]],
+                           candidate_ids: list[int], observations: list[dict[str, Any]]) -> str:
+        """Verify synchronized candidates in priority order; first high wins."""
+        outcomes = []
+        for candidate, candidate_id in zip(candidates, candidate_ids):
+            if not candidate["synchronized"]:
+                continue
+            parser = parse_vtt if candidate["source_type"] == "captions" else parse_lrc
+            lines = [
+                LyricsLine(line.time_seconds, to_traditional(line.text))
+                for line in parser(candidate["original_text"])
+                if line.time_seconds is not None and not is_non_lyric_cue(line.text)
+            ]
+            verdict = verify(lines, observations)
+            stored_verdict = {"high": "verified", "medium": "needs_review"}.get(
+                verdict.confidence, verdict.confidence)
+            with db.connect(self.config.db_path) as connection:
+                db.update_lyrics_candidate(
+                    connection, candidate_id,
+                    verdict=stored_verdict, reason=verdict.reason,
+                    fitted_offset=verdict.offset, fitted_scale=verdict.scale,
+                    similarity=verdict.similarity, anchor_count=verdict.anchor_count,
+                    span=verdict.span, residual_fraction=verdict.residual_fraction,
+                    preview_anchors=json.dumps(verdict.preview_anchors, ensure_ascii=False),
+                )
+            if verdict.confidence == "high":
+                lrc = format_lrc(lines, verdict.offset, job["title"], job["artist"])
+                mp3.with_suffix(".lrc").write_text(lrc, encoding="utf-8")
+                return "verified"
+            outcomes.append(verdict.confidence)
+        if any(outcome == "medium" for outcome in outcomes):
+            return "needs_review"
+        if outcomes:
+            return "missing"  # every synchronized candidate was rejected
+        return "needs_review"
 
     def _claim_next(self) -> dict[str, Any] | None:
         with db.connect(self.config.db_path) as connection:

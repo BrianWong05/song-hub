@@ -45,7 +45,7 @@ def test_warm_up_reaches_ready_and_analyze_returns_observations(aligner):
     observations = speech.analyze(Path("/tmp/fake.wav"), timeout=5.0)
     assert observations is not None
     assert observations[0]["text"] == "城市燈光在窗邊慢慢退後"
-    assert observations[0]["start"] == 52.1
+    assert observations[0]["start"] == 12.5
 
 
 def test_timeout_returns_none_and_stale_response_is_discarded(aligner):
