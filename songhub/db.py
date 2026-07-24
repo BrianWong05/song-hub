@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,17 @@ MIGRATIONS: list[list[str]] = [
             display_text TEXT NOT NULL,
             converted INTEGER NOT NULL,
             retrieved_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+    ],
+    # v6 — cached speech evidence, keyed by video id + audio content hash
+    [
+        """CREATE TABLE stt_evidence (
+            video_id TEXT NOT NULL,
+            audio_sha256 TEXT NOT NULL,
+            model TEXT,
+            observations TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (video_id, audio_sha256)
         )""",
     ],
 ]
@@ -145,6 +157,25 @@ def update_track(connection: sqlite3.Connection, track_id: int, **fields: Any) -
 def get_track(connection: sqlite3.Connection, track_id: int) -> dict[str, Any] | None:
     row = connection.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
     return dict(row) if row else None
+
+
+def get_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256: str) -> list[dict[str, Any]] | None:
+    row = connection.execute(
+        "SELECT observations FROM stt_evidence WHERE video_id = ? AND audio_sha256 = ?",
+        (video_id, audio_sha256),
+    ).fetchone()
+    if row is None:
+        return None
+    observations: list[dict[str, Any]] = json.loads(row["observations"])
+    return observations
+
+
+def put_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256: str,
+                     model: str | None, observations: list[dict[str, Any]]) -> None:
+    connection.execute(
+        "INSERT OR REPLACE INTO stt_evidence (video_id, audio_sha256, model, observations) VALUES (?, ?, ?, ?)",
+        (video_id, audio_sha256, model, json.dumps(observations, ensure_ascii=False)),
+    )
 
 
 def delete_track(connection: sqlite3.Connection, track_id: int) -> None:

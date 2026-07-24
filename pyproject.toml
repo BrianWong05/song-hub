@@ -11,6 +11,9 @@ dependencies = [
     "opencc>=1.4.1",
 ]
 
+[project.optional-dependencies]
+stt = ["funasr==1.3.28"]
+
 [project.scripts]
 songhub = "songhub.cli:main"
 
@@ -36,6 +39,10 @@ files = ["songhub"]
 module = "yt_dlp.*"
 ignore_missing_imports = true
 follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = "funasr.*"
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "songhub.pipeline"

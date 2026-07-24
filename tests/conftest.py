@@ -52,6 +52,9 @@ def config(tmp_path, source):
         retry_backoff_seconds=(0.01, 0.01),
         start_worker=False,
         lyrics_catalog=OfflineCatalog(),
+        stt_enabled=False,
+        stt_timeout=3.0,
+        stt_restart_backoffs=(0.05, 0.1),
     )
 
 

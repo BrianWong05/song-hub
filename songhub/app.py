@@ -20,6 +20,7 @@ from songhub.pipeline import read_embedded_art, tag_mp3
 from songhub.preflight import check_ffmpeg
 from songhub.resolver import LyricsCatalog
 from songhub.security import add_security_middleware
+from songhub.speech import SpeechAligner
 from songhub.source import (
     SearchResult,
     SourceProvider,
@@ -70,6 +71,10 @@ class Config:
     retry_backoff_seconds: tuple[float, ...] = (10.0, 60.0)
     start_worker: bool = True
     lyrics_catalog: "LyricsCatalog | None" = None
+    stt_enabled: bool = True
+    stt_worker_cmd: list[str] | None = None
+    stt_timeout: float = 60.0
+    stt_restart_backoffs: tuple[float, ...] = (1.0, 5.0, 30.0)
 
     @property
     def library_dir(self) -> Path:
@@ -90,7 +95,9 @@ def create_app(config: Config) -> FastAPI:
 
     source = config.source_provider or YtDlpProvider()
     broadcaster = Broadcaster()
-    worker = Worker(config, source, broadcaster)
+    aligner = SpeechAligner(worker_cmd=config.stt_worker_cmd,
+                            restart_backoffs=config.stt_restart_backoffs)
+    worker = Worker(config, source, broadcaster, aligner)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -98,8 +105,11 @@ def create_app(config: Config) -> FastAPI:
         shutil.rmtree(config.staging_dir, ignore_errors=True)
         with db.connect(config.db_path) as connection:
             db.mark_running_jobs_interrupted(connection)
+        if config.stt_enabled:
+            aligner.start()  # eager warm-up at boot
         task = asyncio.create_task(worker.run()) if config.start_worker else None
         yield
+        aligner.shutdown()
         if task is not None:
             worker.cancel.set()
             task.cancel()
@@ -141,7 +151,14 @@ def create_app(config: Config) -> FastAPI:
 
     @app.get("/api/status")
     def status() -> dict[str, object]:
-        return {"app": "songhub", "ffmpeg": asdict(check_ffmpeg())}
+        return {
+            "app": "songhub",
+            "ffmpeg": asdict(check_ffmpeg()),
+            "stt": {
+                "status": aligner.status if config.stt_enabled else "off",
+                "model": aligner.model,
+            },
+        }
 
     @app.get("/api/search")
     def search(q: str) -> dict[str, object]:

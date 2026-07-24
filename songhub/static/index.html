@@ -99,15 +99,22 @@ function formatDuration(seconds) {
   return `${m}:${s}`;
 }
 
-fetch("/api/status").then(r => r.json()).then(status => {
-  const badge = el("ffmpeg-status");
-  if (status.ffmpeg.present) {
-    badge.textContent = "ffmpeg 已就緒";
-  } else {
-    badge.className = "warn";
-    badge.innerHTML = "找不到 ffmpeg，下載暫停 — 請執行 <code>" + status.ffmpeg.install_hint + "</code>";
-  }
-});
+const STT_LABELS = { starting: "啟動中", restarting: "重新啟動中", ready: "已就緒", unavailable: "無法使用", off: "未啟用" };
+
+function refreshStatus() {
+  fetch("/api/status").then(r => r.json()).then(status => {
+    const badge = el("ffmpeg-status");
+    const stt = "語音辨識 " + (STT_LABELS[status.stt.status] || status.stt.status);
+    if (status.ffmpeg.present) {
+      badge.textContent = "ffmpeg 已就緒 · " + stt;
+    } else {
+      badge.className = "warn";
+      badge.innerHTML = "找不到 ffmpeg，下載暫停 — 請執行 <code>" + status.ffmpeg.install_hint + "</code> · " + stt;
+    }
+    if (["starting", "restarting"].includes(status.stt.status)) setTimeout(refreshStatus, 3000);
+  });
+}
+refreshStatus();
 
 el("search-form").addEventListener("submit", async (event) => {
   event.preventDefault();

@@ -9,6 +9,7 @@ from songhub.lrclib import LrclibClient
 from songhub.pipeline import JobFailure, WorkerCancelled, probe_duration, run_job
 from songhub.resolver import resolve_candidates
 from songhub.source import SourceProvider
+from songhub.speech import SpeechAligner, gather_evidence
 
 if TYPE_CHECKING:
     from songhub.app import Config
@@ -17,10 +18,12 @@ if TYPE_CHECKING:
 class Worker:
     """Sequential in-process Download Job worker."""
 
-    def __init__(self, config: "Config", source: SourceProvider, broadcaster: Broadcaster) -> None:
+    def __init__(self, config: "Config", source: SourceProvider, broadcaster: Broadcaster,
+                 aligner: SpeechAligner | None = None) -> None:
         self.config = config
         self.source = source
         self.broadcaster = broadcaster
+        self.aligner = aligner
         self.nudge = asyncio.Event()
         self.cancel = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -59,6 +62,17 @@ class Worker:
         with db.connect(self.config.db_path) as connection:
             db.replace_lyrics_candidates(connection, track_id, candidates)
             db.update_track(connection, track_id, lyrics_status=resolution)
+        if (
+            self.config.stt_enabled
+            and self.aligner is not None
+            and any(candidate["synchronized"] for candidate in candidates)
+        ):
+            try:
+                # evidence for #21's verification; failure degrades silently
+                gather_evidence(self.config.db_path, job["video_id"], mp3,
+                                self.aligner, timeout=self.config.stt_timeout)
+            except Exception:
+                pass
 
     def _claim_next(self) -> dict[str, Any] | None:
         with db.connect(self.config.db_path) as connection:
