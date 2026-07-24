@@ -96,6 +96,20 @@
     <p id="rescan-report" class="muted" hidden></p>
     <ul class="results" id="library"></ul>
   </section>
+
+  <section class="card" id="export-section">
+    <h2>放入 USB</h2>
+    <div id="export-tracks" class="muted">曲庫還沒有歌曲。</div>
+    <div id="export-volumes" class="muted">尋找隨身碟中…</div>
+    <div class="actions">
+      <button id="export-check">檢查並匯出</button>
+      <button class="secondary" id="export-refresh">重新整理隨身碟</button>
+    </div>
+    <div id="export-plan"></div>
+    <div id="export-progress" class="muted" hidden></div>
+    <div id="export-result"></div>
+    <p id="export-error" class="error" hidden></p>
+  </section>
 </main>
 <script>
 const HEADERS = { "X-SongHub": "1", "Content-Type": "application/json" };
@@ -519,11 +533,197 @@ el("rescan").addEventListener("click", async () => {
   refreshLibrary();
 });
 
+const EXPORT_STATUS_LABELS = {
+  exported: "已匯出", already: "已在隨身碟", replaced: "已覆蓋",
+  skipped: "已略過", failed: "失敗", not_attempted: "未執行",
+};
+const VOLUME_STATUS_LABELS = { ready: "可以使用", warn_exfat: "exFAT — 請先確認車機支援", unsupported: "格式不支援" };
+let exportVolumes = [];
+
+async function refreshExportTracks() {
+  const tracks = (await (await fetch("/api/tracks")).json()).tracks;
+  const box = el("export-tracks");
+  if (!tracks.length) { box.textContent = "曲庫還沒有歌曲。"; return; }
+  box.innerHTML = "";
+  box.className = "";
+  for (const track of tracks) {
+    const label = document.createElement("label");
+    label.style.display = "block";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = true;
+    check.value = track.id;
+    check.className = "export-pick";
+    label.append(check, ` ${track.artist} — ${track.title}` +
+      (track.lyrics_status === "verified" ? "（含歌詞）" : "（純音樂）"));
+    box.append(label);
+  }
+}
+
+async function refreshExportVolumes() {
+  const payload = await (await fetch("/api/export/volumes")).json();
+  exportVolumes = payload.volumes;
+  const box = el("export-volumes");
+  box.innerHTML = "";
+  box.className = "";
+  if (!payload.volumes.length) {
+    box.textContent = "沒有偵測到隨身碟。插入後按「重新整理隨身碟」。";
+    box.className = "muted";
+    return;
+  }
+  for (const volume of payload.volumes) {
+    const label = document.createElement("label");
+    label.style.display = "block";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "export-volume";
+    radio.value = volume.id;
+    if (volume.name === payload.last_used || payload.volumes.length === 1) radio.checked = true;
+    const free = (volume.free_bytes / 1e9).toFixed(1);
+    label.append(radio, ` ${volume.name}（${volume.filesystem}，剩 ${free} GB） — ${VOLUME_STATUS_LABELS[volume.status]}`);
+    box.append(label);
+  }
+}
+
+function exportSelection() {
+  const ids = [...document.querySelectorAll(".export-pick:checked")].map(c => Number(c.value));
+  const volume = document.querySelector('input[name="export-volume"]:checked');
+  return { ids, volumeId: volume ? volume.value : null };
+}
+
+async function exportPost(path, body) {
+  const response = await fetch(`/api/export/${path}`, { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "匯出失敗");
+  return payload;
+}
+
+el("export-refresh").addEventListener("click", refreshExportVolumes);
+
+el("export-check").addEventListener("click", async () => {
+  const errorBox = el("export-error");
+  errorBox.hidden = true;
+  el("export-result").innerHTML = "";
+  const { ids, volumeId } = exportSelection();
+  if (!ids.length || !volumeId) {
+    errorBox.textContent = "請先選擇歌曲與隨身碟。";
+    errorBox.hidden = false;
+    return;
+  }
+  try {
+    const plan = await exportPost("plan", { volume_id: volumeId, track_ids: ids });
+    renderExportPlan(plan, volumeId, ids);
+  } catch (error) {
+    errorBox.textContent = error.message;
+    errorBox.hidden = false;
+  }
+});
+
+function renderExportPlan(plan, volumeId, ids) {
+  const box = el("export-plan");
+  box.innerHTML = "";
+  const decisions = {};
+  const conflicts = plan.items.filter(item => item.action === "conflict");
+  for (const conflict of conflicts) {
+    const row = document.createElement("div");
+    row.className = "notice";
+    row.textContent = `隨身碟上已有不同版本的「${conflict.artist} — ${conflict.title}」： `;
+    for (const [value, label] of [["replace", "覆蓋"], ["skip", "略過"]]) {
+      const choice = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = `conflict-${conflict.track_id}`;
+      radio.value = value;
+      if (value === "skip") radio.checked = true;
+      radio.addEventListener("change", () => { decisions[conflict.track_id] = radio.value; });
+      choice.append(radio, label);
+      row.append(choice, " ");
+    }
+    decisions[conflict.track_id] = "skip";
+    box.append(row);
+  }
+  if (plan.possibly_stale.length) {
+    const stale = document.createElement("div");
+    stale.className = "notice";
+    stale.textContent = "隨身碟上可能是改名前留下的檔案（不會被更動）：" + plan.possibly_stale.join("、");
+    box.append(stale);
+  }
+  const start = document.createElement("button");
+  start.textContent = "開始匯出";
+  start.addEventListener("click", async () => {
+    box.innerHTML = "";
+    try {
+      await exportPost("run", { volume_id: volumeId, track_ids: ids, decisions });
+      el("export-progress").hidden = false;
+      el("export-progress").textContent = "匯出中…";
+      pollExport(volumeId);
+    } catch (error) {
+      el("export-error").textContent = error.message;
+      el("export-error").hidden = false;
+    }
+  });
+  box.append(start);
+}
+
+async function pollExport(volumeId) {
+  const snapshot = await (await fetch("/api/export/status")).json();
+  if (snapshot.running) { setTimeout(() => pollExport(volumeId), 400); return; }
+  el("export-progress").hidden = true;
+  renderExportResult(snapshot, volumeId);
+}
+
+function renderExportResult(snapshot, volumeId) {
+  const box = el("export-result");
+  box.innerHTML = "";
+  const list = document.createElement("ul");
+  list.className = "muted";
+  for (const item of snapshot.items) {
+    const row = document.createElement("li");
+    row.textContent = `${item.artist} — ${item.title}：${EXPORT_STATUS_LABELS[item.status] || item.status}` +
+      (item.lyricless && item.status === "exported" ? "（未有歌詞，只有音樂）" : "") +
+      (item.detail ? ` — ${item.detail}` : "");
+    list.append(row);
+  }
+  box.append(list);
+  if (snapshot.error) {
+    const error = document.createElement("div");
+    error.className = "error";
+    error.textContent = snapshot.error;
+    box.append(error);
+  }
+  const eject = document.createElement("button");
+  eject.textContent = "退出隨身碟";
+  const verdict = document.createElement("span");
+  verdict.style.marginLeft = "0.6rem";
+  eject.addEventListener("click", async () => {
+    const result = await exportPost("eject", { volume_id: volumeId });
+    if (result.ejected) {
+      verdict.textContent = "可以安全拔出 ✓";
+      verdict.className = "";
+      refreshExportVolumes();
+    } else {
+      verdict.textContent = "尚未退出，請再試一次或使用系統的退出功能。";
+      verdict.className = "warn";
+    }
+  });
+  box.append(eject, verdict);
+}
+
+refreshExportTracks();
+refreshExportVolumes();
+
 const events = new EventSource("/api/events");
 events.onmessage = (message) => {
   const event = JSON.parse(message.data);
+  if (event.type === "export") {
+    if (!event.finished && event.total) {
+      el("export-progress").hidden = false;
+      el("export-progress").textContent = `匯出中：第 ${event.index} / ${event.total} 首（${event.stage === "verifying" ? "校驗中" : event.stage === "copying" ? "複製中" : "…"}）`;
+    }
+    return;
+  }
   if (event.type !== "job") return;
-  if (event.status === "done") refreshLibrary();
+  if (event.status === "done") { refreshLibrary(); refreshExportTracks(); }
   if (event.status === "running" && event.progress != null) {
     const item = document.querySelector(`[data-job-id="${event.id}"] div`);
     if (item) {

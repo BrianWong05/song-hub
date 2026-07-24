@@ -79,6 +79,10 @@ MIGRATIONS: list[list[str]] = [
     [
         "ALTER TABLE tracks ADD COLUMN lyrics_declined INTEGER NOT NULL DEFAULT 0",
     ],
+    # v9 — app settings (first use: soft-remembered export volume)
+    [
+        "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -173,6 +177,19 @@ def update_track(connection: sqlite3.Connection, track_id: int, **fields: Any) -
 def get_track(connection: sqlite3.Connection, track_id: int) -> dict[str, Any] | None:
     row = connection.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
     return dict(row) if row else None
+
+
+def get_setting(connection: sqlite3.Connection, key: str) -> str | None:
+    row = connection.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_setting(connection: sqlite3.Connection, key: str, value: str) -> None:
+    connection.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
 
 
 def get_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256: str) -> list[dict[str, Any]] | None:

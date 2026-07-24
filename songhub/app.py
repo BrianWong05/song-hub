@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 from songhub import db
 from songhub.db import init_db
 from songhub.events import Broadcaster
+from songhub.export_api import create_export_router
 from songhub.filenames import safe_component, stem, unique_path
 from songhub.lyrics import format_lrc
 from songhub.metadata import prefill, titles_look_similar
@@ -34,6 +35,7 @@ from songhub.source import (
     is_long_video,
 )
 from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
+from songhub.volumes import RealVolumeGateway, VolumeGateway
 from songhub.worker import Worker, verify_and_store
 
 VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
@@ -94,6 +96,7 @@ class Config:
     stt_worker_cmd: list[str] | None = None
     stt_timeout: float = ANALYSIS_TIMEOUT_SECONDS
     stt_restart_backoffs: tuple[float, ...] = (1.0, 5.0, 30.0)
+    volume_gateway: VolumeGateway | None = None
 
     @property
     def library_dir(self) -> Path:
@@ -139,6 +142,9 @@ def create_app(config: Config) -> FastAPI:
 
     app = FastAPI(title="Song Hub", lifespan=lifespan)
     add_security_middleware(app, config.allowed_hosts)
+    app.include_router(create_export_router(
+        config, config.volume_gateway or RealVolumeGateway(), broadcaster,
+    ))
 
     def result_payload(result: SearchResult) -> dict[str, object]:
         reason = ineligible_reason(result)

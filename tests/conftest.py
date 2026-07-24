@@ -45,7 +45,14 @@ class OfflineCatalog:
 
 
 @pytest.fixture
-def config(tmp_path, source):
+def volumes():
+    from tests.fake_volumes import FakeVolumeGateway
+
+    return FakeVolumeGateway()
+
+
+@pytest.fixture
+def config(tmp_path, source, volumes):
     return Config(
         data_dir=tmp_path / "home",
         source_provider=source,
@@ -55,6 +62,7 @@ def config(tmp_path, source):
         stt_enabled=False,
         stt_timeout=3.0,
         stt_restart_backoffs=(0.05, 0.1),
+        volume_gateway=volumes,
     )
 
 
