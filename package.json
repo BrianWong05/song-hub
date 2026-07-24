@@ -1,0 +1,7 @@
+{
+  "name": "song-hub-core-flow-prototype",
+  "private": true,
+  "scripts": {
+    "prototype": "node prototype-server.mjs"
+  }
+}
