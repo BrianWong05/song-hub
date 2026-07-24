@@ -8,7 +8,7 @@ def seed_track_with_file(config, video_id="dQw4w9WgXcQ", title="喜帖街", arti
     artist_dir = config.library_dir / safe_component(artist)
     artist_dir.mkdir(parents=True, exist_ok=True)
     mp3 = artist_dir / f"{stem(artist, title)}.mp3"
-    mp3.write_bytes(b"ID3fake-mp3-bytes")
+    mp3.write_bytes(b"fake-mp3-bytes")
     if lrc:
         mp3.with_suffix(".lrc").write_text("[00:01.00]line", encoding="utf-8")
     with db.connect(config.db_path) as connection:
@@ -66,6 +66,26 @@ def test_edit_rename_collision_gets_counter(client, config):
     assert names == ["謝安琪 - 喜帖街 (2).mp3", "謝安琪 - 喜帖街.mp3"]
 
 
+def test_editing_rewrites_the_embedded_tags(client, config):
+    track = seed_track_with_file(config)
+    assert edit(client, track["id"], title="囍帖街", album="Binary").status_code == 200
+
+    from mutagen.id3 import ID3
+
+    tags = ID3(config.library_dir / "謝安琪" / "謝安琪 - 囍帖街.mp3")
+    assert str(tags["TIT2"]) == "囍帖街"
+    assert str(tags["TALB"]) == "Binary"
+
+
+def test_rename_never_overwrites_an_orphan_lrc(client, config):
+    track = seed_track_with_file(config, title="舊歌")
+    orphan = config.library_dir / "謝安琪" / "謝安琪 - 喜帖街.lrc"
+    orphan.write_text("[00:01.00]orphan", encoding="utf-8")
+    assert edit(client, track["id"], title="喜帖街").status_code == 200
+    assert orphan.read_text(encoding="utf-8") == "[00:01.00]orphan"
+    assert (config.library_dir / "謝安琪" / "謝安琪 - 喜帖街 (2).mp3").is_file()
+
+
 def test_editing_a_ghost_track_suggests_rescan(client, config):
     track = seed_track_with_file(config)
     (config.data_dir / track["path"]).unlink()
@@ -96,6 +116,14 @@ def test_rescan_resolves_ghosts_and_surfaces_strangers(client, config):
     tracks = client.get("/api/tracks").json()["tracks"]
     assert [t["id"] for t in tracks] == [kept["id"]]
     assert stray.is_file()  # surfaced, never touched
+
+
+def test_rescan_surfaces_stray_lrc_but_not_paired_lrc(client, config):
+    seed_track_with_file(config, lrc=True)
+    stray = config.library_dir / "謝安琪" / "謝安琪 - 別的歌.lrc"
+    stray.write_text("[00:01.00]stray", encoding="utf-8")
+    report = client.post("/api/library/rescan", headers=HEADERS).json()
+    assert report["unknown_files"] == ["library/謝安琪/謝安琪 - 別的歌.lrc"]
 
 
 def test_rescan_on_healthy_library_reports_nothing(client, config):

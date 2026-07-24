@@ -24,9 +24,11 @@ def stem(artist: str, title: str) -> str:
 
 
 def unique_path(directory: Path, base_stem: str, extension: str) -> Path:
+    """First free path for the stem — free meaning neither the file itself nor a
+    same-stem .lrc exists, so a Lyrics File can never be overwritten or mispaired."""
     candidate = directory / f"{base_stem}{extension}"
     counter = 2
-    while candidate.exists():
+    while candidate.exists() or candidate.with_suffix(".lrc").exists():
         candidate = directory / f"{base_stem} ({counter}){extension}"
         counter += 1
     return candidate

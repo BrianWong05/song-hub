@@ -16,7 +16,7 @@ from songhub.db import init_db
 from songhub.events import Broadcaster
 from songhub.filenames import safe_component, stem, unique_path
 from songhub.metadata import prefill, titles_look_similar
-from songhub.pipeline import read_embedded_art
+from songhub.pipeline import read_embedded_art, tag_mp3
 from songhub.preflight import check_ffmpeg
 from songhub.security import add_security_middleware
 from songhub.worker import Worker
@@ -201,7 +201,8 @@ def create_app(config: Config) -> FastAPI:
         if track is not None:
             art = read_embedded_art(config.data_dir / track["path"])
             if art is not None:
-                return Response(content=art[0], media_type=art[1])
+                data, mime = art
+                return Response(content=data, media_type=mime)
         raise HTTPException(status_code=404, detail="沒有封面圖。")
 
     @app.patch("/api/tracks/{track_id}")
@@ -209,7 +210,7 @@ def create_app(config: Config) -> FastAPI:
         with db.connect(config.db_path) as connection:
             track = db.get_track(connection, track_id)
             if track is None:
-                raise HTTPException(status_code=404, detail="找不到這首歌曲。")
+                raise HTTPException(status_code=404, detail="找不到這個曲目。")
             old_mp3 = config.data_dir / track["path"]
             if not old_mp3.is_file():
                 raise HTTPException(status_code=409, detail="找不到音訊檔案，請先重新掃描曲庫。")
@@ -225,10 +226,16 @@ def create_app(config: Config) -> FastAPI:
                     old_lrc.rename(new_mp3.with_suffix(".lrc"))
                 with contextlib.suppress(OSError):
                     old_mp3.parent.rmdir()
+            # user-initiated edit: embedded tags follow the canonical fields,
+            # keeping whatever art is already in the file (best effort)
+            with contextlib.suppress(Exception):
+                existing_art = read_embedded_art(new_mp3)
+                tag_mp3(new_mp3, request.title, request.artist, request.album,
+                        existing_art[0] if existing_art else None)
             db.update_track(
                 connection, track_id,
                 title=request.title, artist=request.artist, album=request.album,
-                path=str(new_mp3.relative_to(config.data_dir)),
+                path=new_mp3.relative_to(config.data_dir).as_posix(),
             )
             track = db.get_track(connection, track_id)
         return {"track": track}
@@ -241,13 +248,16 @@ def create_app(config: Config) -> FastAPI:
             for track in db.list_tracks(connection):
                 if (config.data_dir / track["path"]).is_file():
                     known_paths.add(track["path"])
+                    # the same-stem Lyrics File travels with its track
+                    known_paths.add(str(Path(track["path"]).with_suffix(".lrc").as_posix()))
                 else:
                     db.delete_track(connection, track["id"])
                     removed.append({"id": track["id"], "title": track["title"], "artist": track["artist"]})
         unknown = sorted(
-            str(path.relative_to(config.data_dir))
-            for path in config.library_dir.rglob("*.mp3")
-            if str(path.relative_to(config.data_dir)) not in known_paths
+            relative
+            for pattern in ("*.mp3", "*.lrc")
+            for path in config.library_dir.rglob(pattern)
+            if (relative := path.relative_to(config.data_dir).as_posix()) not in known_paths
         )
         return {"removed": removed, "unknown_files": unknown}
 

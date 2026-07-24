@@ -74,7 +74,7 @@ class Worker:
                 final = await asyncio.to_thread(
                     run_job, self.config, self.source, job, self._reporter(job["id"])
                 )
-                relative = str(final.relative_to(self.config.data_dir))
+                relative = final.relative_to(self.config.data_dir).as_posix()
                 with db.connect(self.config.db_path) as connection:
                     db.insert_track(
                         connection, job["video_id"], job["title"], job["artist"], job["album"],
