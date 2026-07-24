@@ -67,7 +67,7 @@ MIGRATIONS: list[list[str]] = [
     [
         "ALTER TABLE lyrics_candidates ADD COLUMN verdict TEXT",
         "ALTER TABLE lyrics_candidates ADD COLUMN reason TEXT",
-        "ALTER TABLE lyrics_candidates ADD COLUMN fitted_offset REAL",
+        "ALTER TABLE lyrics_candidates ADD COLUMN applied_offset REAL",
         "ALTER TABLE lyrics_candidates ADD COLUMN fitted_scale REAL",
         "ALTER TABLE lyrics_candidates ADD COLUMN similarity REAL",
         "ALTER TABLE lyrics_candidates ADD COLUMN anchor_count INTEGER",
@@ -208,7 +208,9 @@ def replace_lyrics_candidates(connection: sqlite3.Connection, track_id: int,
              int(candidate["synchronized"]), candidate["original_text"],
              candidate["display_text"], int(candidate["converted"])),
         )
-        ids.append(int(cursor.lastrowid or 0))
+        if cursor.lastrowid is None:
+            raise RuntimeError("insert returned no rowid")
+        ids.append(int(cursor.lastrowid))
     return ids
 
 

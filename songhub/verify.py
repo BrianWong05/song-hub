@@ -9,7 +9,7 @@ silent acceptance less conservative.
 
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Literal
 
 from songhub.lyrics import LyricsLine
 from songhub.normalize import comparison_form
@@ -24,11 +24,14 @@ HIGH_MIN_RESIDUAL_FRACTION = 0.90
 MEDIUM_MIN_SIMILARITY = 0.65
 MEDIUM_MIN_SPAN = 0.30
 MEDIUM_MAX_SCALE_DEVIATION = 0.02
+RESIDUAL_GROWTH_SECONDS = 1.0
+
+Confidence = Literal["high", "medium", "rejected"]
 
 
 @dataclass(frozen=True)
 class Verdict:
-    confidence: str  # "high" | "medium" | "rejected"
+    confidence: Confidence
     reason: str
     offset: float = 0.0
     scale: float = 1.0
@@ -60,8 +63,6 @@ def _match_anchors(lines: list[LyricsLine], observations: list[dict[str, Any]]) 
         if best_index is None:
             continue
         line = lines[best_index]
-        if line.time_seconds is None:
-            continue
         anchors.append({
             "candidate_time": line.time_seconds,
             "audio_time": float(observation["start"]),
@@ -102,12 +103,13 @@ def verify(lines: list[LyricsLine], observations: list[dict[str, Any]]) -> Verdi
     if len(anchors) < 2:
         return Verdict("rejected", "對得上的句子太少", anchor_count=len(anchors))
 
-    # similarity is judged over the anchored evidence: sparse-but-correct
-    # evidence is partial, not contradictory — coverage is what the span and
-    # anchor-count gates measure
-    similarity = sum(anchor["similarity"] for anchor in anchors) / len(anchors)
+    # mean anchor similarity, scaled by observation coverage: an observation
+    # the lyrics can't account for is counter-evidence, not noise
+    mean_anchor_similarity = sum(anchor["similarity"] for anchor in anchors) / len(anchors)
+    coverage = min(1.0, len(anchors) / len(observations))
+    similarity = mean_anchor_similarity * coverage
 
-    scale, fitted_offset = _fit(anchors)
+    scale, _ = _fit(anchors)
     # applied correction is a pure constant shift — never time stretching
     offset = sum(a["audio_time"] - a["candidate_time"] for a in anchors) / len(anchors)
 
@@ -117,8 +119,14 @@ def verify(lines: list[LyricsLine], observations: list[dict[str, Any]]) -> Verdi
         (anchors[-1]["candidate_time"] - anchors[0]["candidate_time"]) / timeline
         if timeline > 0 else 0.0
     )
-    residuals = [abs(a["audio_time"] - (scale * a["candidate_time"] + fitted_offset)) for a in anchors]
+    # residuals are judged against the correction we would actually apply
+    residuals = [abs(a["audio_time"] - (a["candidate_time"] + offset)) for a in anchors]
     residual_fraction = sum(1 for r in residuals if r <= HIGH_RESIDUAL_SECONDS) / len(residuals)
+    half = len(residuals) // 2
+    residual_growth = (
+        sum(residuals[half:]) / len(residuals[half:]) - sum(residuals[:half]) / len(residuals[:half])
+        if half else 0.0
+    )
     scale_deviation = abs(scale - 1.0)
     preview = _preview(anchors)
 
@@ -129,7 +137,9 @@ def verify(lines: list[LyricsLine], observations: list[dict[str, Any]]) -> Verdi
     }
 
     if scale_deviation > MEDIUM_MAX_SCALE_DEVIATION:
-        return Verdict("rejected", "時間軸有 drift，應是不同版本的錄音", **common)
+        return Verdict("rejected", "時間軸與錄音不一致，應是不同版本", **common)
+    if residual_growth > RESIDUAL_GROWTH_SECONDS:
+        return Verdict("rejected", "時間差距隨歌曲累積，應是不同版本", **common)
     if similarity < MEDIUM_MIN_SIMILARITY or span < MEDIUM_MIN_SPAN:
         return Verdict("rejected", "證據不足以確認這份歌詞", **common)
     if (

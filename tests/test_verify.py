@@ -52,7 +52,7 @@ def test_stretched_timeline_is_rejected_as_drift():
     lines = candidate_lines()
     verdict = verify(lines, observations_from(lines, scale=1.08))
     assert verdict.confidence == "rejected"
-    assert "drift" in verdict.reason
+    assert "不同版本" in verdict.reason
 
 
 def test_shortened_recording_is_rejected_as_drift():
@@ -86,6 +86,39 @@ def test_contradictory_residuals_never_verify_silently():
         observations[index]["start"] += 4.0
     verdict = verify(lines, observations)
     assert verdict.confidence in ("medium", "rejected")  # anything but high
+
+
+def test_growing_residuals_reject_as_live_style_drift():
+    lines = candidate_lines()
+    observations = observations_from(lines, offset=1.0)
+    for index, observation in enumerate(observations):
+        observation["start"] += index * 0.45 * (1 if index % 2 == 0 else -1)
+    verdict = verify(lines, observations)
+    assert verdict.confidence == "rejected"
+    assert "累積" in verdict.reason or "不同版本" in verdict.reason
+
+
+def test_interleaved_contradicting_transcript_never_verifies():
+    lines = candidate_lines()
+    observations = observations_from(lines, offset=1.0)
+    junk = ["路人在說話", "跟歌詞無關", "廣告時間到", "完全不同內容", "背景人聲"]
+    for index, text in enumerate(junk):
+        base = observations[index * 2]["start"] + 2.0
+        observations.append({"start": base, "end": base + 2.0, "text": text})
+    verdict = verify(lines, observations)
+    assert verdict.confidence != "high"  # unmatched speech is counter-evidence
+
+
+def test_one_percent_scale_lands_medium_never_high():
+    lines = candidate_lines()
+    verdict = verify(lines, observations_from(lines, scale=1.01))
+    assert verdict.confidence == "medium"
+
+
+def test_three_percent_scale_is_rejected():
+    lines = candidate_lines()
+    verdict = verify(lines, observations_from(lines, scale=1.03))
+    assert verdict.confidence == "rejected"
 
 
 def test_preview_anchors_cover_beginning_middle_end():

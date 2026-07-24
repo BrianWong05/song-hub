@@ -27,7 +27,7 @@ def test_high_confidence_candidate_verifies_and_writes_corrected_lrc(config, sou
 
         candidate = client.get(f"/api/tracks/{track['id']}/lyrics").json()["candidates"][0]
         assert candidate["verdict"] == "verified"
-        assert abs(candidate["fitted_offset"] - TRUE_OFFSET) < 0.2
+        assert abs(candidate["applied_offset"] - TRUE_OFFSET) < 0.2
         assert len(candidate["preview_anchors"]) == 3
 
 
@@ -40,8 +40,8 @@ def test_captions_priority_wins_over_lrclib(config, source):
             "讓沿途風景替心情伴奏", "下一段故事慢慢開始",
         ])
     )}
-    config.lyrics_catalog = None  # replaced below after client boot ordering
     from songhub.lrclib import LrclibClient
+
     config.lyrics_catalog = LrclibClient(http_get=Transport([(200, {}, json.dumps(lrclib_synced))]))
 
     with stt_client(config, "ok") as client:
@@ -61,7 +61,7 @@ def test_sparse_evidence_lands_needs_review_with_suggested_offset(config, source
         assert track["lyrics_status"] == "needs_review"
         candidate = client.get(f"/api/tracks/{track['id']}/lyrics").json()["candidates"][0]
         assert candidate["verdict"] == "needs_review"
-        assert abs(candidate["fitted_offset"] - TRUE_OFFSET) < 0.3
+        assert abs(candidate["applied_offset"] - TRUE_OFFSET) < 0.3
         assert not (config.data_dir / track["path"]).with_suffix(".lrc").exists()
 
 

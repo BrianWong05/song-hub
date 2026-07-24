@@ -102,7 +102,7 @@ class Worker:
                 db.update_lyrics_candidate(
                     connection, candidate_id,
                     verdict=stored_verdict, reason=verdict.reason,
-                    fitted_offset=verdict.offset, fitted_scale=verdict.scale,
+                    applied_offset=verdict.offset, fitted_scale=verdict.scale,
                     similarity=verdict.similarity, anchor_count=verdict.anchor_count,
                     span=verdict.span, residual_fraction=verdict.residual_fraction,
                     preview_anchors=json.dumps(verdict.preview_anchors, ensure_ascii=False),

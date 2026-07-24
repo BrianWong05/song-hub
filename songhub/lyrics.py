@@ -40,9 +40,9 @@ def format_lrc(lines: list[LyricsLine], offset: float, title: str, artist: str) 
     for line in lines:
         if line.time_seconds is None:
             continue
-        corrected = max(line.time_seconds + offset, 0.0)
-        minutes, seconds = divmod(corrected, 60)
-        out.append(f"[{int(minutes):02d}:{seconds:05.2f}]{line.text}")
+        centiseconds = max(round((line.time_seconds + offset) * 100), 0)
+        minutes, remainder = divmod(centiseconds, 6000)
+        out.append(f"[{minutes:02d}:{remainder // 100:02d}.{remainder % 100:02d}]{line.text}")
     return "\n".join(out) + "\n"
 
 
