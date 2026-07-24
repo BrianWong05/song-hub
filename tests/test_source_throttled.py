@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from songhub.app import Config, create_app
 from songhub.source import SourceThrottled, classify_download_error
 from tests.conftest import confirm
+from tests.fake_session import FakeSessionCapturer
 from tests.fake_source import FakeSourceProvider
 
 
@@ -20,8 +21,13 @@ class ThrottledProvider(FakeSourceProvider):
         raise SourceThrottled(video_id)
 
 
-def throttled_client(tmp_path):
-    config = Config(data_dir=tmp_path / "home", source_provider=ThrottledProvider())
+def throttled_client(tmp_path, capturer=None):
+    config = Config(
+        data_dir=tmp_path / "home",
+        source_provider=ThrottledProvider(),
+        # never let a test reach the real capturer and start a browser (#25)
+        session_capturer=capturer or FakeSessionCapturer(),
+    )
     return TestClient(create_app(config), base_url="http://127.0.0.1")
 
 

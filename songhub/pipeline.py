@@ -32,11 +32,15 @@ class WorkerCancelled(Exception):
 
 
 class JobFailure(Exception):
-    def __init__(self, category: str, detail: str, output: str | None = None) -> None:
+    def __init__(self, category: str, detail: str, output: str | None = None,
+                 throttled: bool = False) -> None:
         super().__init__(detail)
         self.category = category
         self.detail = detail
         self.output = output
+        # YouTube refused us rather than the network failing — the one failure a
+        # fresh YouTube Session can fix (#25)
+        self.throttled = throttled
 
     @property
     def retryable(self) -> bool:
@@ -49,7 +53,7 @@ def _map_source_error(error: Exception) -> JobFailure:
     if isinstance(error, ToolingOutdated):
         return JobFailure("outdated", OUTDATED_DETAIL, str(error))
     if isinstance(error, SourceThrottled):
-        return JobFailure("transient", TRANSIENT_DETAIL, str(error))
+        return JobFailure("transient", TRANSIENT_DETAIL, str(error), throttled=True)
     return JobFailure("transient", UNEXPECTED_DETAIL, repr(error))
 
 

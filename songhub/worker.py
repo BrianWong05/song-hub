@@ -16,6 +16,7 @@ from songhub.verify import verify
 
 if TYPE_CHECKING:
     from songhub.app import Config
+    from songhub.session import YoutubeSession
 
 
 def verify_and_store(config: "Config", title: str, artist: str, mp3: Path,
@@ -46,11 +47,12 @@ class Worker:
     """Sequential in-process Download Job worker."""
 
     def __init__(self, config: "Config", source: SourceProvider, broadcaster: Broadcaster,
-                 aligner: Aligner | None = None) -> None:
+                 aligner: Aligner | None, session: "YoutubeSession") -> None:
         self.config = config
         self.source = source
         self.broadcaster = broadcaster
         self.aligner = aligner
+        self.session = session
         self.nudge = asyncio.Event()
         self.cancel = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -154,6 +156,7 @@ class Worker:
     async def _process(self, job: dict[str, Any]) -> None:
         backoffs = self.config.retry_backoff_seconds
         attempt = 0
+        renewed = False  # one silent YouTube Session renewal per job (#25)
         while True:
             try:
                 reporter = self._reporter(job["id"])
@@ -184,6 +187,14 @@ class Worker:
             except WorkerCancelled:
                 return  # lifespan shutdown marks the row interrupted
             except JobFailure as failure:
+                if failure.throttled and not renewed:
+                    # YouTube refused us: refresh the session from the retained
+                    # profile and retry at once, without spending an attempt
+                    renewed = True
+                    self._publish({"type": "job", "id": job["id"], "status": "running",
+                                   "stage": "renewing_session"})
+                    if await asyncio.to_thread(self.session.renew):
+                        continue
                 if failure.retryable and attempt < len(backoffs):
                     with db.connect(self.config.db_path) as connection:
                         db.update_job(connection, job["id"], stage="retry_wait")

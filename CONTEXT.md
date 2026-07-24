@@ -16,6 +16,10 @@ _Avoid_: Singer, YouTube channel
 A YouTube video that may contain the desired recording of a Song and can be inspected before selection.
 _Avoid_: Song, download
 
+**YouTube Session**:
+An authenticated YouTube identity Song Hub borrows so its requests are treated as a person's rather than a bot's. Established once by signing in with a dedicated account, then renewed without further sign-in until YouTube invalidates it.
+_Avoid_: Login, cookies, Google account
+
 **Download Job**:
 A request to turn one selected Search Result into a Library Track.
 _Avoid_: Task, queue item

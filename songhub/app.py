@@ -25,24 +25,25 @@ from songhub.pipeline import read_embedded_art, tag_mp3
 from songhub.preflight import check_ffmpeg, check_js_runtime
 from songhub.resolver import LyricsCatalog, candidate_display_lines, manual_candidate
 from songhub.security import add_security_middleware
+from songhub.session import (
+    PROFILE_DIRNAME,
+    CdpSessionCapturer,
+    SessionCapturer,
+    YoutubeSession,
+)
 from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256, gather_evidence
 from songhub.source import (
-    DEFAULT_COOKIE_BROWSER,
-    SUPPORTED_COOKIE_BROWSERS,
     SearchResult,
     SourceProvider,
     SourceThrottled,
     VideoNotFound,
     YtDlpProvider,
-    browser_youtube_session,
     ineligible_reason,
     is_long_video,
 )
 from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
 from songhub.volumes import RealVolumeGateway, VolumeGateway
 from songhub.worker import Worker, verify_and_store
-
-YOUTUBE_COOKIES_KEY = "youtube.cookies_browser"
 
 VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
 SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
@@ -83,18 +84,6 @@ class LoginRequest(BaseModel):
     password: str
 
 
-class YoutubeCookiesRequest(BaseModel):
-    enabled: bool
-    browser: str = DEFAULT_COOKIE_BROWSER
-
-    @field_validator("browser")
-    @classmethod
-    def known_browser(cls, value: str) -> str:
-        if value not in SUPPORTED_COOKIE_BROWSERS:
-            raise ValueError(f"不支援的瀏覽器：{value}")
-        return value
-
-
 class ManualLyricsRequest(BaseModel):
     text: str
 
@@ -119,6 +108,7 @@ class Config:
     stt_timeout: float = ANALYSIS_TIMEOUT_SECONDS
     stt_restart_backoffs: tuple[float, ...] = (1.0, 5.0, 30.0)
     volume_gateway: VolumeGateway | None = None
+    session_capturer: SessionCapturer | None = None
     lan_enabled: bool = False
     lan_password: str | None = None  # per-launch only, never persisted (#9)
 
@@ -139,15 +129,15 @@ def create_app(config: Config) -> FastAPI:
     config.library_dir.mkdir(parents=True, exist_ok=True)
     init_db(config.db_path)
 
-    def cookies_browser() -> str | None:
-        with db.connect(config.db_path) as connection:
-            return db.get_setting(connection, YOUTUBE_COOKIES_KEY)
-
-    source = config.source_provider or YtDlpProvider(cookies_browser=cookies_browser)
+    session = YoutubeSession(
+        config.data_dir,
+        config.session_capturer or CdpSessionCapturer(config.data_dir / PROFILE_DIRNAME),
+    )
+    source = config.source_provider or YtDlpProvider(cookiefile=lambda: session.cookiefile)
     broadcaster = Broadcaster()
     aligner = SpeechAligner(worker_cmd=config.stt_worker_cmd,
                             restart_backoffs=config.stt_restart_backoffs)
-    worker = Worker(config, source, broadcaster, aligner)
+    worker = Worker(config, source, broadcaster, aligner, session)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -159,6 +149,7 @@ def create_app(config: Config) -> FastAPI:
             aligner.start()  # eager warm-up at boot
         task = asyncio.create_task(worker.run()) if config.start_worker else None
         yield
+        session.close()  # a sign-in window outlives its daemon thread otherwise
         aligner.shutdown()
         if task is not None:
             worker.cancel.set()
@@ -240,6 +231,7 @@ def create_app(config: Config) -> FastAPI:
 
     @app.get("/api/status")
     def status() -> dict[str, object]:
+        youtube = session.state()  # one read: two calls could disagree mid-flip
         return {
             "app": "songhub",
             "ffmpeg": asdict(check_ffmpeg()),
@@ -253,27 +245,27 @@ def create_app(config: Config) -> FastAPI:
                 "enabled": config.lan_enabled,
                 "password_protected": auth_required,
             },
-            # cheap: a settings read. The signed-in probe decrypts the browser
-            # cookie store (and can prompt for Keychain), so it lives behind
-            # /api/youtube/session and is never run by this polled endpoint.
-            "youtube": {
-                "cookies_enabled": cookies_browser() is not None,
-                "browser": cookies_browser() or DEFAULT_COOKIE_BROWSER,
-            },
+            # cheap: reads cookie names from one small file, never launches Chrome
+            "youtube": {"signed_in": youtube["signed_in"], "status": youtube["status"]},
         }
 
     @app.get("/api/youtube/session")
     def youtube_session() -> dict[str, object]:
-        return browser_youtube_session(cookies_browser() or DEFAULT_COOKIE_BROWSER)
+        return session.state()
 
-    @app.post("/api/settings/youtube-cookies")
-    def set_youtube_cookies(request: YoutubeCookiesRequest) -> dict[str, object]:
-        with db.connect(config.db_path) as connection:
-            if request.enabled:
-                db.set_setting(connection, YOUTUBE_COOKIES_KEY, request.browser)
-            else:
-                db.delete_setting(connection, YOUTUBE_COOKIES_KEY)
-        return {"cookies_enabled": request.enabled, "browser": request.browser}
+    @app.post("/api/youtube/signin", status_code=202)
+    def youtube_signin() -> dict[str, object]:
+        if not session.start_signin():
+            raise HTTPException(status_code=409, detail="登入視窗已經開啟，請先完成或關閉它。")
+        return session.state()
+
+    @app.delete("/api/youtube/session")
+    def youtube_signout() -> dict[str, object]:
+        # the app holds a live Google credential in plaintext; revoking it is
+        # not optional, even though #25 only names one button
+        if not session.forget():
+            raise HTTPException(status_code=409, detail="正在處理登入狀態，請稍後再試。")
+        return session.state()
 
     @app.get("/api/search")
     def search(q: str) -> dict[str, object]:
@@ -289,6 +281,9 @@ def create_app(config: Config) -> FastAPI:
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled:
+            # refresh in the background so the next search can succeed, without
+            # making this one wait on a browser launch
+            session.renew_in_background()
             raise HTTPException(status_code=503, detail=SOURCE_THROTTLED_DETAIL)
         return {"results": [result_payload(result) for result in results]}
 

@@ -151,59 +151,43 @@ refreshStatus();
 async function refreshYoutubeSession() {
   const box = el("yt-session");
   box.innerHTML = "";
-  const status = await (await fetch("/api/status")).json();
-  const enabled = status.youtube.cookies_enabled;
-
-  const label = document.createElement("label");
-  const toggle = document.createElement("input");
-  toggle.type = "checkbox";
-  toggle.checked = enabled;
-  const picker = document.createElement("select");
-  for (const name of ["chrome", "safari", "firefox", "edge", "brave"]) {
-    const option = document.createElement("option");
-    option.value = name;
-    option.textContent = name;
-    if (name === status.youtube.browser) option.selected = true;
-    picker.append(option);
-  }
-  const save = async () => {
-    await fetch("/api/settings/youtube-cookies", {
-      method: "POST", headers: HEADERS,
-      body: JSON.stringify({ enabled: toggle.checked, browser: picker.value }),
-    });
-    refreshYoutubeSession();
-  };
-  toggle.addEventListener("change", save);
-  picker.addEventListener("change", save);
-  label.append(toggle, " 下載時使用 ", picker, " 的登入狀態");
+  const session = await (await fetch("/api/youtube/session")).json();
 
   const detail = document.createElement("span");
-  detail.style.marginLeft = "0.5rem";
-  const signin = document.createElement("a");
-  signin.href = "https://accounts.google.com/ServiceLogin?service=youtube";
-  signin.target = "_blank";
-  signin.rel = "noopener";
-  signin.textContent = "前往 YouTube 登入";
-  signin.style.marginLeft = "0.5rem";
-
-  box.append(label, detail);
-  if (!enabled) {
-    detail.textContent = "（關閉：Song Hub 不會讀取瀏覽器）";
+  if (session.status === "waiting") {
+    detail.textContent = "已開啟 Chrome 視窗，請在其中登入 YouTube…";
+    box.append(detail);
+    setTimeout(refreshYoutubeSession, 1500);
     return;
   }
-  detail.textContent = "檢查登入狀態…";
-  const session = await (await fetch("/api/youtube/session")).json();
-  if (!session.available) {
-    detail.textContent = `無法讀取 ${session.browser} 的 Cookie：${session.detail || "未知原因"}`;
-    detail.className = "warn";
-  } else if (session.signed_in) {
-    detail.textContent = `✓ ${session.browser} 已登入 YouTube`;
-    detail.className = "";
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.style.marginLeft = "0.5rem";
+  if (session.status === "signed_in") {
+    detail.textContent = "✓ 已登入 YouTube";
+    button.textContent = "清除登入";
+    button.addEventListener("click", async () => {
+      await fetch("/api/youtube/session", { method: "DELETE", headers: HEADERS });
+      refreshYoutubeSession();
+    });
   } else {
-    detail.textContent = `${session.browser} 尚未登入 YouTube — 登入後才有幫助`;
-    detail.className = "warn";
-    box.append(signin);
+    detail.className = session.status === "failed" ? "warn" : "";
+    detail.textContent = session.status === "failed"
+      ? session.detail
+      : "未登入 YouTube — 少數影片會要求驗證才能下載";
+    button.textContent = "登入 YouTube";
+    button.addEventListener("click", async () => {
+      await fetch("/api/youtube/signin", { method: "POST", headers: HEADERS });
+      refreshYoutubeSession();
+    });
   }
+  box.append(detail, button);
+
+  const note = document.createElement("div");
+  note.style.marginTop = "0.25rem";
+  note.textContent = "請另外開一個專用的 Google 帳號來登入，不要使用平常的主帳號。";
+  box.append(note);
 }
 
 el("search-form").addEventListener("submit", async (event) => {
@@ -302,7 +286,7 @@ el("confirm-download").addEventListener("click", async () => {
 const STAGE_LABELS = {
   checking: "檢查來源", fetching: "下載中", converting: "轉檔中",
   tagging: "寫入標籤", finishing: "完成中", lyrics: "搜尋歌詞",
-  retry_wait: "稍候自動重試",
+  retry_wait: "稍候自動重試", renewing_session: "更新 YouTube 登入狀態",
 };
 const STATUS_LABELS = { queued: "排隊中", running: "處理中", done: "完成", failed: "失敗", interrupted: "已中斷" };
 
@@ -795,6 +779,8 @@ events.onmessage = (message) => {
   }
   if (event.type !== "job") return;
   if (event.status === "done") { refreshLibrary(); refreshExportTracks(); }
+  // a renewal may have just concluded the session needs the operator's attention
+  if (event.status === "failed" || event.stage === "renewing_session") refreshYoutubeSession();
   if (event.status === "running" && event.progress != null) {
     const item = document.querySelector(`[data-job-id="${event.id}"] div`);
     if (item) {

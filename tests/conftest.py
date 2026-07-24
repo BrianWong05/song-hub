@@ -52,7 +52,15 @@ def volumes():
 
 
 @pytest.fixture
-def config(tmp_path, source, volumes):
+def capturer(request):
+    """Stands in for Chrome — no test ever launches a browser (#25)."""
+    from tests.fake_session import FakeSessionCapturer
+
+    return FakeSessionCapturer(**(getattr(request, "param", None) or {}))
+
+
+@pytest.fixture
+def config(tmp_path, source, volumes, capturer):
     return Config(
         data_dir=tmp_path / "home",
         source_provider=source,
@@ -63,6 +71,7 @@ def config(tmp_path, source, volumes):
         stt_timeout=3.0,
         stt_restart_backoffs=(0.05, 0.1),
         volume_gateway=volumes,
+        session_capturer=capturer,
     )
 
 

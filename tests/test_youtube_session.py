@@ -1,0 +1,209 @@
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from songhub.app import create_app
+from songhub.session import (
+    AUTH_COOKIE_NAMES,
+    cookie_names,
+    has_youtube_session,
+    write_netscape,
+)
+
+HEADERS = {"X-SongHub": "1"}
+
+
+def wait_for_session(client, timeout=5.0):
+    """Sign-in runs in a background thread; poll as the UI does."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        session = client.get("/api/youtube/session").json()
+        if session["status"] != "waiting":
+            return session
+        time.sleep(0.02)
+    raise AssertionError("sign-in still waiting")
+
+
+# --- the credential file -----------------------------------------------------
+
+
+def test_netscape_file_is_written_in_the_format_ytdlp_reads(tmp_path):
+    path = tmp_path / "cookies.txt"
+    write_netscape(path, [
+        {"name": "SID", "value": "abc", "domain": ".youtube.com",
+         "path": "/", "secure": True, "expires": 2000000000},
+    ])
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# Netscape HTTP Cookie File"
+    assert lines[-1].split("\t") == [
+        ".youtube.com", "TRUE", "/", "TRUE", "2000000000", "SID", "abc",
+    ]
+
+
+def test_session_cookies_are_written_with_zero_expiry(tmp_path):
+    path = tmp_path / "cookies.txt"
+    # CDP spells a session cookie -1; Netscape spells it 0
+    write_netscape(path, [{"name": "YSC", "value": "x", "domain": ".youtube.com", "expires": -1}])
+    assert path.read_text(encoding="utf-8").splitlines()[-1].split("\t")[4] == "0"
+
+
+def test_reading_the_file_exposes_names_but_never_values(tmp_path):
+    path = tmp_path / "cookies.txt"
+    write_netscape(path, [{"name": "SID", "value": "top-secret", "domain": ".youtube.com"}])
+    assert cookie_names(path) == {"SID"}
+    assert "top-secret" not in repr(cookie_names(path))
+
+
+def test_a_jar_without_auth_cookies_is_not_a_session(tmp_path):
+    path = tmp_path / "cookies.txt"
+    write_netscape(path, [{"name": "VISITOR_INFO1_LIVE", "value": "x", "domain": ".youtube.com"}])
+    assert has_youtube_session(path) is False
+
+
+def test_a_missing_file_is_not_a_session(tmp_path):
+    assert has_youtube_session(tmp_path / "absent.txt") is False
+
+
+@pytest.mark.parametrize("name", sorted(AUTH_COOKIE_NAMES))
+def test_each_auth_cookie_name_marks_a_session(tmp_path, name):
+    path = tmp_path / "cookies.txt"
+    write_netscape(path, [{"name": name, "value": "x", "domain": ".youtube.com"}])
+    assert has_youtube_session(path) is True
+
+
+# --- the HTTP seam -----------------------------------------------------------
+
+
+def test_a_fresh_install_reports_no_session(client):
+    session = client.get("/api/youtube/session").json()
+    assert session["status"] == "signed_out"
+    assert session["signed_in"] is False
+
+
+def test_status_reports_the_session_without_launching_chrome(client, capturer):
+    assert client.get("/api/status").json()["youtube"] == {
+        "signed_in": False, "status": "signed_out",
+    }
+    assert capturer.calls == []
+
+
+def test_signing_in_captures_the_session(client, capturer):
+    started = client.post("/api/youtube/signin", headers=HEADERS)
+    assert started.status_code == 202
+    session = wait_for_session(client)
+    assert session["status"] == "signed_in"
+    assert session["signed_in"] is True
+    assert capturer.visible_calls, "sign-in must open a visible window"
+
+
+def test_a_captured_session_survives_restart(client, config, capturer):
+    client.post("/api/youtube/signin", headers=HEADERS)
+    wait_for_session(client)
+    with TestClient(create_app(config), base_url="http://127.0.0.1") as restarted:
+        assert restarted.get("/api/status").json()["youtube"]["signed_in"] is True
+
+
+@pytest.mark.parametrize("capturer", [{"succeeds": False}], indirect=True)
+def test_a_failed_sign_in_reports_why(client, capturer):
+    client.post("/api/youtube/signin", headers=HEADERS)
+    session = wait_for_session(client)
+    assert session["status"] == "failed"
+    assert session["signed_in"] is False
+    assert session["detail"]
+
+
+def test_a_second_sign_in_is_refused_while_one_is_running(client, config):
+    from tests.fake_session import FakeSessionCapturer
+
+    release = {"go": False}
+
+    def block(_fake):
+        while not release["go"]:
+            time.sleep(0.01)
+
+    config.session_capturer = FakeSessionCapturer(on_capture=block)
+    with TestClient(create_app(config), base_url="http://127.0.0.1") as slow:
+        assert slow.post("/api/youtube/signin", headers=HEADERS).status_code == 202
+        second = slow.post("/api/youtube/signin", headers=HEADERS)
+        release["go"] = True
+        assert second.status_code == 409
+
+
+def test_signing_out_forgets_the_credential_and_the_profile(client, config, capturer):
+    client.post("/api/youtube/signin", headers=HEADERS)
+    wait_for_session(client)
+    profile = config.data_dir / "youtube-profile"
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / "Cookies").write_bytes(b"the same live session")
+    assert (config.data_dir / "cookies.txt").is_file()
+
+    assert client.delete("/api/youtube/session", headers=HEADERS).status_code == 200
+    assert not (config.data_dir / "cookies.txt").exists()
+    # the profile holds the same secret — deleting only the jar is not forgetting
+    assert not profile.exists()
+    assert client.get("/api/youtube/session").json()["status"] == "signed_out"
+
+
+def test_signing_out_is_refused_while_chrome_is_busy(client, config):
+    from tests.fake_session import FakeSessionCapturer
+
+    release = {"go": False}
+
+    def block(_fake):
+        while not release["go"]:
+            time.sleep(0.01)
+
+    config.session_capturer = FakeSessionCapturer(on_capture=block)
+    with TestClient(create_app(config), base_url="http://127.0.0.1") as busy:
+        busy.post("/api/youtube/signin", headers=HEADERS)
+        refused = busy.delete("/api/youtube/session", headers=HEADERS)
+        release["go"] = True
+        # a sign-out mid-capture would be undone by the capture that follows it
+        assert refused.status_code == 409
+
+
+def test_a_silent_renewal_never_looks_like_an_open_window(client, config, capturer):
+    from songhub.session import YoutubeSession
+
+    client.post("/api/youtube/signin", headers=HEADERS)
+    wait_for_session(client)
+
+    seen = []
+    session = YoutubeSession(config.data_dir, capturer)
+    capturer.on_capture = lambda _fake: seen.append(session.state()["status"])
+    assert session.renew() is True
+    assert seen == ["signed_in"], "a headless renewal must not tell the operator to wait"
+
+
+def test_shutdown_stops_a_browser_left_running(config, capturer):
+    with TestClient(create_app(config), base_url="http://127.0.0.1"):
+        pass
+    assert capturer.closed is True
+
+
+def test_missing_chrome_is_reported_not_crashed(client, config):
+    from songhub.session import ChromeNotFound
+
+    class NoChrome:
+        def capture(self, cookies_path, *, headless, timeout):
+            raise ChromeNotFound("找不到 Google Chrome")
+
+        def close(self):
+            pass
+
+    config.session_capturer = NoChrome()
+    with TestClient(create_app(config), base_url="http://127.0.0.1") as no_chrome:
+        no_chrome.post("/api/youtube/signin", headers=HEADERS)
+        session = wait_for_session(no_chrome)
+        assert session["status"] == "failed"
+        assert "Chrome" in session["detail"]
+
+
+# --- the removed browser picker (#25 replaces it) ----------------------------
+
+
+def test_the_browser_picker_endpoint_is_gone(client):
+    response = client.post("/api/settings/youtube-cookies",
+                           json={"enabled": True, "browser": "chrome"}, headers=HEADERS)
+    assert response.status_code == 404

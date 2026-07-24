@@ -192,10 +192,6 @@ def set_setting(connection: sqlite3.Connection, key: str, value: str) -> None:
     )
 
 
-def delete_setting(connection: sqlite3.Connection, key: str) -> None:
-    connection.execute("DELETE FROM settings WHERE key = ?", (key,))
-
-
 def get_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256: str) -> list[dict[str, Any]] | None:
     row = connection.execute(
         "SELECT observations FROM stt_evidence WHERE video_id = ? AND audio_sha256 = ?",
