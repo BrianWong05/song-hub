@@ -1,6 +1,9 @@
+from fastapi.testclient import TestClient
+
 from songhub import db
-from tests.conftest import confirm, wait_for_job
-from tests.test_failure_taxonomy import HEADERS, process_queue
+from songhub.app import create_app
+from tests.conftest import confirm, start_worker_client, wait_for_job
+from tests.test_failure_taxonomy import HEADERS
 
 
 def test_startup_sweeps_staging_and_marks_running_jobs_interrupted(client, config):
@@ -11,13 +14,13 @@ def test_startup_sweeps_staging_and_marks_running_jobs_interrupted(client, confi
     debris.mkdir(parents=True)
     (debris / "source.m4a").write_bytes(b"partial")
 
-    with process_queue(config) as restarted:
-        jobs = {job["id"]: job for job in restarted.get("/api/jobs").json()["jobs"]}
-        assert jobs[job_id]["status"] in ("interrupted", "queued", "running", "done")
-        # the sweep must have removed the debris regardless of what happens next
+    # restart with the worker OFF: recovery must not resume the job mid-flight
+    with TestClient(create_app(config), base_url="http://127.0.0.1") as restarted:
+        job = {j["id"]: j for j in restarted.get("/api/jobs").json()["jobs"]}[job_id]
+        assert job["status"] == "interrupted"
         assert not debris.exists()
 
-        # an interrupted job is retryable back to done
-        if jobs[job_id]["status"] == "interrupted":
-            assert restarted.post(f"/api/jobs/{job_id}/retry", headers=HEADERS).status_code == 200
-            assert wait_for_job(restarted, job_id)["status"] == "done"
+    # an interrupted job is retryable back to done once the worker runs
+    with start_worker_client(config) as worker_client:
+        assert worker_client.post(f"/api/jobs/{job_id}/retry", headers=HEADERS).status_code == 200
+        assert wait_for_job(worker_client, job_id)["status"] == "done"

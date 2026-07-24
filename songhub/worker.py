@@ -1,9 +1,10 @@
 import asyncio
+import threading
 from typing import TYPE_CHECKING, Any
 
 from songhub import db
 from songhub.events import Broadcaster
-from songhub.pipeline import JobFailure, run_job
+from songhub.pipeline import JobFailure, WorkerCancelled, run_job
 from songhub.source import SourceProvider
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ class Worker:
         self.source = source
         self.broadcaster = broadcaster
         self.nudge = asyncio.Event()
+        self.cancel = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _publish(self, event: dict[str, Any]) -> None:
@@ -45,11 +47,16 @@ class Worker:
         return job
 
     def _reporter(self, job_id: int) -> Any:
-        last_stage: dict[str, str | None] = {"stage": None}
+        last_stage: str | None = None
 
         def report(stage: str, progress: float | None = None, speed: float | None = None) -> None:
-            if stage != last_stage["stage"]:
-                last_stage["stage"] = stage
+            nonlocal last_stage
+            # checkpoint: raising here aborts yt-dlp mid-download and stops the
+            # pipeline before any file can land after shutdown began
+            if self.cancel.is_set():
+                raise WorkerCancelled()
+            if stage != last_stage:
+                last_stage = stage
                 with db.connect(self.config.db_path) as connection:
                     db.update_job(connection, job_id, stage=stage)
             self._publish({
@@ -75,12 +82,16 @@ class Worker:
                     )
                     db.update_job(
                         connection, job["id"], status="done", stage=None,
-                        attempts=attempt + 1, category=None, detail=None,
+                        attempts=attempt + 1, category=None, detail=None, error_output=None,
                     )
                 self._publish({"type": "job", "id": job["id"], "status": "done"})
                 return
+            except WorkerCancelled:
+                return  # lifespan shutdown marks the row interrupted
             except JobFailure as failure:
                 if failure.retryable and attempt < len(backoffs):
+                    with db.connect(self.config.db_path) as connection:
+                        db.update_job(connection, job["id"], stage="retry_wait")
                     self._publish({
                         "type": "job", "id": job["id"], "status": "running",
                         "stage": "retry_wait", "attempt": attempt + 1,

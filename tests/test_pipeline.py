@@ -1,7 +1,10 @@
 import json
 import subprocess
 
+import pytest
+
 from tests.conftest import confirm, wait_for_job
+from tests.fake_source import make_result
 
 
 def test_confirmed_job_becomes_a_tagged_library_track(worker_client, config):
@@ -76,10 +79,6 @@ def test_illegal_characters_land_as_fullwidth_filenames(worker_client, config):
     assert wait_for_job(client, job_id)["status"] == "done"
     assert (config.library_dir / "AC／DC" / "AC／DC - What？ A： Song.mp3").is_file()
 
-
-import pytest
-
-from tests.fake_source import make_result
 
 TWO_RECORDINGS = [
     make_result(video_id="dQw4w9WgXcQ"),

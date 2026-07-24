@@ -44,10 +44,15 @@ def config(tmp_path, source):
     )
 
 
+def start_worker_client(config):
+    """A TestClient over a fresh app instance with the worker running."""
+    config.start_worker = True
+    return TestClient(create_app(config), base_url="http://127.0.0.1")
+
+
 @pytest.fixture
 def worker_client(config):
-    config.start_worker = True
-    with TestClient(create_app(config), base_url="http://127.0.0.1") as client:
+    with start_worker_client(config) as client:
         yield client
 
 

@@ -21,8 +21,14 @@ if TYPE_CHECKING:
 GONE_DETAIL = "影片已無法取得，可能已被移除或設為私人。"
 TRANSIENT_DETAIL = "連線或來源暫時出錯，稍後可重試。"
 OUTDATED_DETAIL = "下載元件可能需要更新：請在專案目錄執行 git pull 後重新啟動。"
+CONVERT_FAILED_DETAIL = "音訊轉檔失敗，可重試；持續失敗時請查看詳細資料。"
+UNEXPECTED_DETAIL = "處理時發生未預期的錯誤，可重試；詳見詳細資料。"
 
 Reporter = Callable[..., None]
+
+
+class WorkerCancelled(Exception):
+    """The app is shutting down; abandon the job without recording an outcome."""
 
 
 class JobFailure(Exception):
@@ -44,7 +50,7 @@ def _map_source_error(error: Exception) -> JobFailure:
         return JobFailure("outdated", OUTDATED_DETAIL, str(error))
     if isinstance(error, SourceThrottled):
         return JobFailure("transient", TRANSIENT_DETAIL, str(error))
-    return JobFailure("outdated", OUTDATED_DETAIL, repr(error))
+    return JobFailure("transient", UNEXPECTED_DETAIL, repr(error))
 
 
 def square_thumbnail(raw: bytes, staging: Path) -> bytes | None:
@@ -113,7 +119,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
             capture_output=True, text=True,
         )
         if result.returncode != 0:
-            raise JobFailure("outdated", "音訊轉檔失敗。" + OUTDATED_DETAIL, result.stderr[-4000:])
+            raise JobFailure("transient", CONVERT_FAILED_DETAIL, result.stderr[-4000:])
 
         report(stage="tagging")
         raw_thumb = source.fetch_thumbnail(job["video_id"])
@@ -126,9 +132,9 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
         final = unique_path(artist_dir, stem(job["artist"], job["title"]), ".mp3")
         mp3.replace(final)
         return final
-    except JobFailure:
+    except (JobFailure, WorkerCancelled):
         raise
     except Exception as error:
-        raise JobFailure("outdated", OUTDATED_DETAIL, repr(error)) from error
+        raise JobFailure("transient", UNEXPECTED_DETAIL, repr(error)) from error
     finally:
         shutil.rmtree(staging, ignore_errors=True)

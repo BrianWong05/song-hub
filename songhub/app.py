@@ -94,6 +94,7 @@ def create_app(config: Config) -> FastAPI:
         task = asyncio.create_task(worker.run()) if config.start_worker else None
         yield
         if task is not None:
+            worker.cancel.set()
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -189,11 +190,15 @@ def create_app(config: Config) -> FastAPI:
             job = db.get_job(connection, job_id)
             if job is None:
                 raise HTTPException(status_code=404, detail="找不到這項下載工作。")
-            if job["status"] not in ("failed", "interrupted") or (
-                job["status"] == "failed" and job["category"] not in ("transient", None)
-            ):
+            retryable = job["status"] == "interrupted" or (
+                job["status"] == "failed" and job["category"] == "transient"
+            )
+            if not retryable:
                 raise HTTPException(status_code=409, detail="這項工作目前無法重試。")
-            db.update_job(connection, job_id, status="queued", stage=None, category=None, detail=None)
+            db.update_job(
+                connection, job_id, status="queued", stage=None,
+                category=None, detail=None, error_output=None, attempts=0,
+            )
             job = db.get_job(connection, job_id)
         worker.nudge.set()
         return {"job": job}
