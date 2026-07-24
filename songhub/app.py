@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -15,8 +15,6 @@ DEFAULT_PORT = 8356
 @dataclass
 class Config:
     data_dir: Path
-    port: int = DEFAULT_PORT
-    open_browser: bool = True
     allowed_hosts: frozenset[str] = field(default_factory=lambda: frozenset({"localhost", "127.0.0.1"}))
 
     @property
@@ -41,15 +39,7 @@ def create_app(config: Config) -> FastAPI:
 
     @app.get("/api/status")
     def status() -> dict[str, object]:
-        ffmpeg = check_ffmpeg()
-        return {
-            "app": "songhub",
-            "ffmpeg": {
-                "present": ffmpeg.present,
-                "version": ffmpeg.version,
-                "install_hint": ffmpeg.install_hint,
-            },
-        }
+        return {"app": "songhub", "ffmpeg": asdict(check_ffmpeg())}
 
     @app.post("/api/jobs", status_code=501)
     def create_job() -> dict[str, str]:

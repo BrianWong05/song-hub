@@ -10,7 +10,7 @@ STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 def add_security_middleware(app: FastAPI, allowed_hosts: frozenset[str]) -> None:
     @app.middleware("http")
     async def guard(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        host = request.headers.get("host", "").rsplit(":", 1)[0]
+        host = request.headers.get("host", "").rsplit(":", 1)[0].lower()
         if host not in allowed_hosts:
             return JSONResponse(status_code=400, content={"detail": "不允許的主機名稱"})
         if request.method in STATE_CHANGING:

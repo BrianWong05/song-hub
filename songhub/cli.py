@@ -28,8 +28,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Song Hub 似乎已在執行中：{url}")
         raise SystemExit(1)
 
-    config = Config(data_dir=args.data_dir, port=args.port, open_browser=not args.no_browser)
-    app = create_app(config)
+    app = create_app(Config(data_dir=args.data_dir))
 
     print(f"Song Hub：{url}")
     ffmpeg = check_ffmpeg()
@@ -38,6 +37,8 @@ def main(argv: list[str] | None = None) -> None:
     else:
         print(f"找不到 ffmpeg，下載功能暫停。請先執行：{ffmpeg.install_hint}")
 
-    if config.open_browser:
-        threading.Timer(0.8, webbrowser.open, [url]).start()
+    if not args.no_browser:
+        timer = threading.Timer(0.8, webbrowser.open, [url])
+        timer.daemon = True
+        timer.start()
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")

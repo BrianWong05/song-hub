@@ -8,6 +8,11 @@ def test_dns_rebind_style_host_rejected_on_api(client):
     assert response.status_code == 400
 
 
+def test_host_check_is_case_insensitive(client):
+    response = client.get("/api/status", headers={"Host": "LOCALHOST:8356"})
+    assert response.status_code == 200
+
+
 def test_state_change_without_custom_header_is_rejected(client):
     response = client.post("/api/jobs")
     assert response.status_code == 403
