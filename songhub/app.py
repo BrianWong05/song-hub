@@ -7,14 +7,16 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from songhub import db
 from songhub.db import init_db
 from songhub.events import Broadcaster
+from songhub.filenames import safe_component, stem, unique_path
 from songhub.metadata import prefill, titles_look_similar
+from songhub.pipeline import read_embedded_art
 from songhub.preflight import check_ffmpeg
 from songhub.security import add_security_middleware
 from songhub.worker import Worker
@@ -36,8 +38,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_PORT = 8356
 
 
-class JobRequest(BaseModel):
-    video_id: str = Field(pattern=VIDEO_ID_RE.pattern)
+class MetadataFields(BaseModel):
     title: str
     artist: str
     album: str = ""
@@ -54,6 +55,10 @@ class JobRequest(BaseModel):
     @classmethod
     def strip_album(cls, value: str) -> str:
         return value.strip()
+
+
+class JobRequest(MetadataFields):
+    video_id: str = Field(pattern=VIDEO_ID_RE.pattern)
 
 
 @dataclass
@@ -183,6 +188,68 @@ def create_app(config: Config) -> FastAPI:
     def jobs() -> dict[str, object]:
         with db.connect(config.db_path) as connection:
             return {"jobs": db.list_jobs(connection)}
+
+    @app.get("/api/tracks")
+    def tracks() -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            return {"tracks": db.list_tracks(connection)}
+
+    @app.get("/api/tracks/{track_id}/art")
+    def track_art(track_id: int) -> Response:
+        with db.connect(config.db_path) as connection:
+            track = db.get_track(connection, track_id)
+        if track is not None:
+            art = read_embedded_art(config.data_dir / track["path"])
+            if art is not None:
+                return Response(content=art[0], media_type=art[1])
+        raise HTTPException(status_code=404, detail="沒有封面圖。")
+
+    @app.patch("/api/tracks/{track_id}")
+    def edit_track(track_id: int, request: MetadataFields) -> dict[str, object]:
+        with db.connect(config.db_path) as connection:
+            track = db.get_track(connection, track_id)
+            if track is None:
+                raise HTTPException(status_code=404, detail="找不到這首歌曲。")
+            old_mp3 = config.data_dir / track["path"]
+            if not old_mp3.is_file():
+                raise HTTPException(status_code=409, detail="找不到音訊檔案，請先重新掃描曲庫。")
+            new_artist_dir = config.library_dir / safe_component(request.artist)
+            new_stem = stem(request.artist, request.title)
+            new_mp3 = old_mp3
+            if old_mp3.parent != new_artist_dir or old_mp3.stem != new_stem:
+                new_artist_dir.mkdir(parents=True, exist_ok=True)
+                new_mp3 = unique_path(new_artist_dir, new_stem, ".mp3")
+                old_mp3.rename(new_mp3)
+                old_lrc = old_mp3.with_suffix(".lrc")
+                if old_lrc.is_file():
+                    old_lrc.rename(new_mp3.with_suffix(".lrc"))
+                with contextlib.suppress(OSError):
+                    old_mp3.parent.rmdir()
+            db.update_track(
+                connection, track_id,
+                title=request.title, artist=request.artist, album=request.album,
+                path=str(new_mp3.relative_to(config.data_dir)),
+            )
+            track = db.get_track(connection, track_id)
+        return {"track": track}
+
+    @app.post("/api/library/rescan")
+    def rescan() -> dict[str, object]:
+        removed = []
+        with db.connect(config.db_path) as connection:
+            known_paths = set()
+            for track in db.list_tracks(connection):
+                if (config.data_dir / track["path"]).is_file():
+                    known_paths.add(track["path"])
+                else:
+                    db.delete_track(connection, track["id"])
+                    removed.append({"id": track["id"], "title": track["title"], "artist": track["artist"]})
+        unknown = sorted(
+            str(path.relative_to(config.data_dir))
+            for path in config.library_dir.rglob("*.mp3")
+            if str(path.relative_to(config.data_dir)) not in known_paths
+        )
+        return {"removed": removed, "unknown_files": unknown}
 
     @app.post("/api/jobs/{job_id}/retry")
     def retry_job(job_id: int) -> dict[str, object]:

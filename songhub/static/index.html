@@ -80,6 +80,12 @@
     <h2>下載佇列</h2>
     <ul id="queue" class="muted"></ul>
   </section>
+
+  <section>
+    <h2>曲庫 <button class="secondary" id="rescan" style="font-size:0.8rem">重新掃描</button></h2>
+    <p id="rescan-report" class="muted" hidden></p>
+    <ul class="results" id="library"></ul>
+  </section>
 </main>
 <script>
 const HEADERS = { "X-SongHub": "1", "Content-Type": "application/json" };
@@ -255,10 +261,99 @@ async function refreshQueue() {
   }
 }
 
+const LYRICS_LABELS = { verified: "歌詞已確認", needs_review: "歌詞待確認", missing: "未有歌詞" };
+
+async function refreshLibrary() {
+  const body = await (await fetch("/api/tracks")).json();
+  const list = el("library");
+  list.innerHTML = "";
+  if (!body.tracks.length) {
+    list.innerHTML = '<li class="muted">曲庫還是空的 — 先找一首歌吧。</li>';
+    return;
+  }
+  for (const track of body.tracks) list.append(renderTrack(track));
+}
+
+function renderTrack(track) {
+  const item = document.createElement("li");
+  const img = document.createElement("img");
+  img.src = `/api/tracks/${track.id}/art`;
+  img.addEventListener("error", () => { img.style.visibility = "hidden"; });
+  const info = document.createElement("div");
+  info.className = "result-main";
+  const title = document.createElement("div");
+  title.className = "result-title";
+  title.textContent = `${track.artist} — ${track.title}`;
+  const badge = document.createElement("span");
+  badge.className = "badge " + (track.lyrics_status === "verified" ? "owned" : "long");
+  badge.textContent = LYRICS_LABELS[track.lyrics_status] || track.lyrics_status;
+  title.append(" ", badge);
+  const meta = document.createElement("div");
+  meta.className = "muted";
+  meta.textContent = track.album || "";
+  info.append(title, meta);
+  const editButton = document.createElement("button");
+  editButton.className = "secondary";
+  editButton.textContent = "編輯";
+  editButton.addEventListener("click", () => openTrackEditor(item, track));
+  item.append(img, info, editButton);
+  return item;
+}
+
+function openTrackEditor(item, track) {
+  const form = document.createElement("div");
+  form.className = "result-main";
+  const fields = {};
+  for (const [key, label] of [["title", "歌名"], ["artist", "歌手"], ["album", "專輯"]]) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = track[key] || "";
+    input.placeholder = label;
+    input.style.margin = "0.15rem 0";
+    fields[key] = input;
+    form.append(input);
+  }
+  const save = document.createElement("button");
+  save.textContent = "儲存";
+  const cancel = document.createElement("button");
+  cancel.className = "secondary";
+  cancel.textContent = "取消";
+  const error = document.createElement("div");
+  error.className = "error";
+  form.append(save, " ", cancel, error);
+  save.addEventListener("click", async () => {
+    const response = await fetch(`/api/tracks/${track.id}`, {
+      method: "PATCH", headers: HEADERS,
+      body: JSON.stringify({ title: fields.title.value, artist: fields.artist.value, album: fields.album.value }),
+    });
+    const payload = await response.json();
+    if (!response.ok) {
+      error.textContent = typeof payload.detail === "string" ? payload.detail : "請確認歌名與歌手均已填寫。";
+      return;
+    }
+    refreshLibrary();
+  });
+  cancel.addEventListener("click", () => refreshLibrary());
+  item.replaceChildren(form);
+}
+
+el("rescan").addEventListener("click", async () => {
+  const response = await fetch("/api/library/rescan", { method: "POST", headers: HEADERS });
+  const report = await response.json();
+  const note = el("rescan-report");
+  const parts = [];
+  if (report.removed.length) parts.push("已移除失效項目：" + report.removed.map(t => `${t.artist} — ${t.title}`).join("、"));
+  if (report.unknown_files.length) parts.push("發現未登錄的檔案：" + report.unknown_files.join("、"));
+  note.textContent = parts.length ? parts.join("；") : "曲庫與檔案一致，沒有需要處理的項目。";
+  note.hidden = false;
+  refreshLibrary();
+});
+
 const events = new EventSource("/api/events");
 events.onmessage = (message) => {
   const event = JSON.parse(message.data);
   if (event.type !== "job") return;
+  if (event.status === "done") refreshLibrary();
   if (event.status === "running" && event.progress != null) {
     const item = document.querySelector(`[data-job-id="${event.id}"] div`);
     if (item) {
@@ -271,6 +366,7 @@ events.onmessage = (message) => {
 };
 
 refreshQueue();
+refreshLibrary();
 </script>
 </body>
 </html>

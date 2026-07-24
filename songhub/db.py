@@ -33,6 +33,10 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE tracks ADD COLUMN path TEXT NOT NULL DEFAULT ''",
     ],
+    # v4 — Lyrics Resolution status on Library Tracks
+    [
+        "ALTER TABLE tracks ADD COLUMN lyrics_status TEXT NOT NULL DEFAULT 'missing'",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -111,9 +115,26 @@ def get_job(connection: sqlite3.Connection, job_id: int) -> dict[str, Any] | Non
     return dict(row) if row else None
 
 
-def update_job(connection: sqlite3.Connection, job_id: int, **fields: Any) -> None:
+def _update(connection: sqlite3.Connection, table: str, row_id: int, fields: dict[str, Any]) -> None:
     assignments = ", ".join(f"{name} = ?" for name in fields)
-    connection.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
+    connection.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", (*fields.values(), row_id))
+
+
+def update_job(connection: sqlite3.Connection, job_id: int, **fields: Any) -> None:
+    _update(connection, "jobs", job_id, fields)
+
+
+def update_track(connection: sqlite3.Connection, track_id: int, **fields: Any) -> None:
+    _update(connection, "tracks", track_id, fields)
+
+
+def get_track(connection: sqlite3.Connection, track_id: int) -> dict[str, Any] | None:
+    row = connection.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_track(connection: sqlite3.Connection, track_id: int) -> None:
+    connection.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
 
 
 def mark_running_jobs_interrupted(connection: sqlite3.Connection) -> None:

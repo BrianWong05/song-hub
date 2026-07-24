@@ -81,6 +81,17 @@ def tag_mp3(mp3: Path, title: str, artist: str, album: str, art: bytes | None) -
     tags.save(mp3, v2_version=3, v1=0)
 
 
+def read_embedded_art(mp3: Path) -> tuple[bytes, str] | None:
+    try:
+        tags = ID3(mp3)
+    except Exception:
+        return None
+    apics = tags.getall("APIC")
+    if not apics:
+        return None
+    return apics[0].data, apics[0].mime or "image/jpeg"
+
+
 def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], report: Reporter) -> Path:
     """Run one Download Job to completion; returns the final MP3 path.
 
