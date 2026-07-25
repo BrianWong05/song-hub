@@ -13,7 +13,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-stt = ["funasr==1.3.28"]
+# funasr declares neither torch nor torchaudio — it expects a platform-appropriate
+# build to be installed separately — but SenseVoice cannot load a model without
+# torch, and funasr's own audio frontend imports torchaudio. Version floors only:
+# uv.lock pins the resolved pair, and #12's release gates are on the funasr pin.
+stt = ["funasr==1.3.28", "torch>=2.2", "torchaudio>=2.2"]
 
 [project.scripts]
 songhub = "songhub.cli:main"
