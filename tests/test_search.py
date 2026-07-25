@@ -4,7 +4,7 @@ def test_text_search_returns_inspectable_results(client):
     results = response.json()["results"]
     assert len(results) == 1
     result = results[0]
-    assert result["video_id"] == "dQw4w9WgXcQ"
+    assert result["source_ref"] == "youtube:dQw4w9WgXcQ"
     assert result["channel"] == "謝安琪 - Topic"
     assert result["duration_seconds"] == 233
     assert result["thumbnail_url"].startswith("https://")

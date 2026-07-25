@@ -98,7 +98,7 @@ def seed_matching_evidence(config, track, offset=2.5):
         ])
     ]
     with db.connect(config.db_path) as connection:
-        db.put_stt_evidence(connection, track["video_id"], file_sha256(mp3), "fake-stt", observations)
+        db.put_stt_evidence(connection, track["source_ref"], file_sha256(mp3), "fake-stt", observations)
 
 
 def paste(client, track_id, text):

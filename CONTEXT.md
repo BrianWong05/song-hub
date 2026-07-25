@@ -16,6 +16,10 @@ _Avoid_: Singer, YouTube channel
 A place a recording of a Song can come from — a site Song Hub can search, a site it can fetch a pasted link from, or the local disk.
 _Avoid_: Source, provider, platform
 
+**Source Reference**:
+The identity of one recording: an Audio Source's namespace paired with that source's own identifier for it.
+_Avoid_: Video ID, source ID, key
+
 **Search Result**:
 A recording offered by an Audio Source that may be the desired recording of a Song and can be inspected before selection.
 _Avoid_: Song, download, video

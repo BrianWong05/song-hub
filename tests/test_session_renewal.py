@@ -15,14 +15,14 @@ class BotCheckedProvider(FakeSourceProvider):
         super().__init__(**kwargs)
         self.capturer = capturer
 
-    def fetch_audio(self, video_id, dest_dir, on_progress):
+    def fetch_audio(self, source_ref, dest_dir, on_progress):
         if not self.capturer.headless_calls:
             raise SourceThrottled("Sign in to confirm you're not a bot")
-        return super().fetch_audio(video_id, dest_dir, on_progress)
+        return super().fetch_audio(source_ref, dest_dir, on_progress)
 
 
 class AlwaysBotChecked(FakeSourceProvider):
-    def fetch_audio(self, video_id, dest_dir, on_progress):
+    def fetch_audio(self, source_ref, dest_dir, on_progress):
         raise SourceThrottled("Sign in to confirm you're not a bot")
 
 

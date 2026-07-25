@@ -21,7 +21,7 @@ def test_confirmed_job_becomes_a_tagged_library_track(worker_client, config):
     from songhub import db
 
     with db.connect(config.db_path) as connection:
-        track = db.find_track(connection, "dQw4w9WgXcQ")
+        track = db.find_track(connection, "youtube:dQw4w9WgXcQ")
     assert track is not None
     assert track["title"] == "喜帖街"
     assert (config.data_dir / track["path"]) == final
@@ -81,17 +81,17 @@ def test_illegal_characters_land_as_fullwidth_filenames(worker_client, config):
 
 
 TWO_RECORDINGS = [
-    make_result(video_id="dQw4w9WgXcQ"),
-    make_result(video_id="live4w9WgXc"),
+    make_result(source_ref="youtube:dQw4w9WgXcQ"),
+    make_result(source_ref="youtube:live4w9WgXc"),
 ]
 
 
 @pytest.mark.parametrize("source", [TWO_RECORDINGS], indirect=True)
 def test_same_stem_from_second_recording_gets_a_counter(worker_client, config):
     client = worker_client
-    first = confirm(client, video_id="dQw4w9WgXcQ").json()["job"]["id"]
+    first = confirm(client, source_ref="youtube:dQw4w9WgXcQ").json()["job"]["id"]
     assert wait_for_job(client, first)["status"] == "done"
-    second = confirm(client, video_id="live4w9WgXc").json()["job"]["id"]
+    second = confirm(client, source_ref="youtube:live4w9WgXc").json()["job"]["id"]
     assert wait_for_job(client, second)["status"] == "done"
     names = sorted(p.name for p in (config.library_dir / "謝安琪").iterdir())
     assert names == ["謝安琪 - 喜帖街 (2).mp3", "謝安琪 - 喜帖街.mp3"]

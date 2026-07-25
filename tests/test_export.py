@@ -8,8 +8,8 @@ HEADERS = {"X-SongHub": "1"}
 
 
 def seed_two_tracks(config):
-    verified = seed_track_with_file(config, video_id="dQw4w9WgXcQ", title="喜帖街", lrc=True)
-    plain = seed_track_with_file(config, video_id="live4w9WgXc", title="年度之歌")
+    verified = seed_track_with_file(config, source_ref="youtube:dQw4w9WgXcQ", title="喜帖街", lrc=True)
+    plain = seed_track_with_file(config, source_ref="youtube:live4w9WgXc", title="年度之歌")
     with db.connect(config.db_path) as connection:
         db.update_track(connection, verified["id"], lyrics_status="verified")
     return verified, plain

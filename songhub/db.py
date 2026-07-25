@@ -83,6 +83,28 @@ MIGRATIONS: list[list[str]] = [
     [
         "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     ],
+    # v10 — identity becomes a namespaced source reference (#28). The literal
+    # prefix is deliberate: this migration describes what the rows held in
+    # 2026-07, so it must not follow a constant that later moves.
+    [
+        "ALTER TABLE tracks RENAME COLUMN video_id TO source_ref",
+        "UPDATE tracks SET source_ref = 'youtube:' || source_ref",
+        "ALTER TABLE jobs RENAME COLUMN video_id TO source_ref",
+        "UPDATE jobs SET source_ref = 'youtube:' || source_ref",
+        "ALTER TABLE stt_evidence RENAME COLUMN video_id TO source_ref",
+        "UPDATE stt_evidence SET source_ref = 'youtube:' || source_ref",
+    ],
+    # v11 — a Download Job carries the link it is fetched from (#29): only
+    # YouTube's locator can be rebuilt from an identifier, so every other
+    # Audio Source's has to be remembered
+    [
+        "ALTER TABLE jobs ADD COLUMN url TEXT NOT NULL DEFAULT ''",
+        # every row that predates this column is YouTube's, and YouTube is the
+        # one Audio Source whose locator can be rebuilt from an identifier —
+        # without this a queued job resumes with no link and cannot be fetched
+        "UPDATE jobs SET url = 'https://www.youtube.com/watch?v=' || substr(source_ref, 9)"
+        " WHERE url = '' AND source_ref LIKE 'youtube:%'",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -108,21 +130,22 @@ def init_db(path: Path) -> None:
             connection.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
 
 
-def insert_job(connection: sqlite3.Connection, video_id: str, title: str, artist: str, album: str) -> dict[str, Any]:
+def insert_job(connection: sqlite3.Connection, source_ref: str, url: str,
+               title: str, artist: str, album: str) -> dict[str, Any]:
     cursor = connection.execute(
-        "INSERT INTO jobs (video_id, title, artist, album) VALUES (?, ?, ?, ?)",
-        (video_id, title, artist, album),
+        "INSERT INTO jobs (source_ref, url, title, artist, album) VALUES (?, ?, ?, ?, ?)",
+        (source_ref, url, title, artist, album),
     )
     row = connection.execute("SELECT * FROM jobs WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)
 
 
 def insert_track(
-    connection: sqlite3.Connection, video_id: str, title: str, artist: str, album: str, path: str = ""
+    connection: sqlite3.Connection, source_ref: str, title: str, artist: str, album: str, path: str = ""
 ) -> dict[str, Any]:
     cursor = connection.execute(
-        "INSERT INTO tracks (video_id, title, artist, album, path) VALUES (?, ?, ?, ?, ?)",
-        (video_id, title, artist, album, path),
+        "INSERT INTO tracks (source_ref, title, artist, album, path) VALUES (?, ?, ?, ?, ?)",
+        (source_ref, title, artist, album, path),
     )
     row = connection.execute("SELECT * FROM tracks WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)
@@ -138,15 +161,15 @@ def list_tracks(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def find_track(connection: sqlite3.Connection, video_id: str) -> dict[str, Any] | None:
-    row = connection.execute("SELECT * FROM tracks WHERE video_id = ?", (video_id,)).fetchone()
+def find_track(connection: sqlite3.Connection, source_ref: str) -> dict[str, Any] | None:
+    row = connection.execute("SELECT * FROM tracks WHERE source_ref = ?", (source_ref,)).fetchone()
     return dict(row) if row else None
 
 
-def find_active_job(connection: sqlite3.Connection, video_id: str) -> dict[str, Any] | None:
+def find_active_job(connection: sqlite3.Connection, source_ref: str) -> dict[str, Any] | None:
     row = connection.execute(
-        "SELECT * FROM jobs WHERE video_id = ? AND status IN ('queued', 'running')",
-        (video_id,),
+        "SELECT * FROM jobs WHERE source_ref = ? AND status IN ('queued', 'running')",
+        (source_ref,),
     ).fetchone()
     return dict(row) if row else None
 
@@ -192,10 +215,10 @@ def set_setting(connection: sqlite3.Connection, key: str, value: str) -> None:
     )
 
 
-def get_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256: str) -> list[dict[str, Any]] | None:
+def get_stt_evidence(connection: sqlite3.Connection, source_ref: str, audio_sha256: str) -> list[dict[str, Any]] | None:
     row = connection.execute(
-        "SELECT observations FROM stt_evidence WHERE video_id = ? AND audio_sha256 = ?",
-        (video_id, audio_sha256),
+        "SELECT observations FROM stt_evidence WHERE source_ref = ? AND audio_sha256 = ?",
+        (source_ref, audio_sha256),
     ).fetchone()
     if row is None:
         return None
@@ -203,11 +226,11 @@ def get_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256
     return observations
 
 
-def put_stt_evidence(connection: sqlite3.Connection, video_id: str, audio_sha256: str,
+def put_stt_evidence(connection: sqlite3.Connection, source_ref: str, audio_sha256: str,
                      model: str | None, observations: list[dict[str, Any]]) -> None:
     connection.execute(
-        "INSERT OR REPLACE INTO stt_evidence (video_id, audio_sha256, model, observations) VALUES (?, ?, ?, ?)",
-        (video_id, audio_sha256, model, json.dumps(observations, ensure_ascii=False)),
+        "INSERT OR REPLACE INTO stt_evidence (source_ref, audio_sha256, model, observations) VALUES (?, ?, ?, ?)",
+        (source_ref, audio_sha256, model, json.dumps(observations, ensure_ascii=False)),
     )
 
 

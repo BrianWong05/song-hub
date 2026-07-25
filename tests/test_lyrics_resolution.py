@@ -103,7 +103,8 @@ def test_resume_after_lyrics_interruption_preserves_the_mp3(config, source):
     db.init_db(config.db_path)
     seed_track_with_file(config)  # the MP3 already landed in a prior run
     with db.connect(config.db_path) as connection:
-        job = db.insert_job(connection, "dQw4w9WgXcQ", "喜帖街", "謝安琪", "")
+        job = db.insert_job(connection, "youtube:dQw4w9WgXcQ",
+                              "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "喜帖街", "謝安琪", "")
         db.update_job(connection, job["id"], status="interrupted")
 
     with start_worker_client(config) as client:

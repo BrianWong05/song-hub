@@ -9,6 +9,7 @@ from mutagen.id3 import APIC, ID3, TALB, TIT2, TPE1, Encoding
 from songhub.filenames import safe_component, stem, unique_path
 from songhub.source import (
     SourceProvider,
+    SourceRefused,
     SourceThrottled,
     ToolingOutdated,
     VideoNotFound,
@@ -19,7 +20,7 @@ from songhub.source import (
 if TYPE_CHECKING:
     from songhub.app import Config
 
-GONE_DETAIL = "影片已無法取得，可能已被移除或設為私人。"
+GONE_DETAIL = "這個錄音已無法取得，可能已被移除或設為私人。"
 TRANSIENT_DETAIL = "連線或來源暫時出錯，稍後可重試。"
 OUTDATED_DETAIL = "下載元件可能需要更新：請在專案目錄執行 git pull 後重新啟動。"
 CONVERT_FAILED_DETAIL = "音訊轉檔失敗，可重試；持續失敗時請查看詳細資料。"
@@ -49,6 +50,9 @@ class JobFailure(Exception):
 
 
 def _map_source_error(error: Exception) -> JobFailure:
+    if isinstance(error, SourceRefused):
+        # #30 — four reasons, one retry policy: none of them ever succeeds
+        return JobFailure("out_of_scope", error.detail, str(error))
     if isinstance(error, VideoNotFound):
         return JobFailure("source_gone", GONE_DETAIL, str(error))
     if isinstance(error, ToolingOutdated):
@@ -121,7 +125,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
     try:
         report(stage="checking")
         try:
-            info = source.video_info(job["video_id"])
+            info = source.resolve_url(job["url"])
         except Exception as error:
             raise _map_source_error(error) from error
         reason = ineligible_reason(info)
@@ -131,7 +135,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
         report(stage="fetching", progress=0.0)
         try:
             audio = source.fetch_audio(
-                job["video_id"], staging,
+                job["url"], staging,
                 lambda percent, speed: report(stage="fetching", progress=percent, speed=speed),
             )
         except Exception as error:
@@ -151,7 +155,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
             raise JobFailure("transient", CONVERT_FAILED_DETAIL, result.stderr[-4000:])
 
         report(stage="tagging")
-        raw_thumb = source.fetch_thumbnail(job["video_id"])
+        raw_thumb = source.fetch_thumbnail(job["url"])
         art = square_thumbnail(raw_thumb, staging) if raw_thumb else None
         tag_mp3(mp3, job["title"], job["artist"], job["album"], art)
 
