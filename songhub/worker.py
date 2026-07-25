@@ -82,7 +82,7 @@ class Worker:
             duration = probe_duration(mp3)
             catalog = self.config.lyrics_catalog or LrclibClient()
             resolution, candidates = resolve_candidates(
-                job["video_id"], job["artist"], job["title"], job["album"],
+                job["source_ref"], job["artist"], job["title"], job["album"],
                 duration, self.source, catalog,
             )
         except WorkerCancelled:
@@ -97,7 +97,7 @@ class Worker:
             and any(candidate["synchronized"] for candidate in candidates)
         ):
             try:
-                observations = gather_evidence(self.config.db_path, job["video_id"], mp3,
+                observations = gather_evidence(self.config.db_path, job["source_ref"], mp3,
                                                self.aligner, timeout=self.config.stt_timeout)
                 if observations:
                     resolution = self._verify_candidates(job, mp3, candidates, candidate_ids, observations)
@@ -162,7 +162,7 @@ class Worker:
             try:
                 reporter = self._reporter(job["id"])
                 with db.connect(self.config.db_path) as connection:
-                    track = db.find_track(connection, job["video_id"])
+                    track = db.find_track(connection, job["source_ref"])
                 if track is None:
                     final = await asyncio.to_thread(
                         run_job, self.config, self.source, job, reporter
@@ -170,7 +170,7 @@ class Worker:
                     relative = final.relative_to(self.config.data_dir).as_posix()
                     with db.connect(self.config.db_path) as connection:
                         track = db.insert_track(
-                            connection, job["video_id"], job["title"], job["artist"], job["album"],
+                            connection, job["source_ref"], job["title"], job["artist"], job["album"],
                             path=relative,
                         )
                 else:

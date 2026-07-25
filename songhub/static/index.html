@@ -578,7 +578,7 @@ el("confirm-cancel").addEventListener("click", () => { showConfirmPanel(false); 
 el("confirm-download").addEventListener("click", async () => {
   if (!selected) return;
   const body = {
-    video_id: selected.video_id,
+    source_ref: selected.source_ref,
     title: el("f-title").value,
     artist: el("f-artist").value,
     album: el("f-album").value,

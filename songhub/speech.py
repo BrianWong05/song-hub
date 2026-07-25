@@ -38,12 +38,12 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def gather_evidence(db_path: Path, video_id: str, audio: Path, aligner: Aligner,
+def gather_evidence(db_path: Path, source_ref: str, audio: Path, aligner: Aligner,
                     timeout: float = ANALYSIS_TIMEOUT_SECONDS) -> list[Observation] | None:
     """Cache-first speech evidence for a Library Track's audio."""
     sha = file_sha256(audio)
     with db.connect(db_path) as connection:
-        cached = db.get_stt_evidence(connection, video_id, sha)
+        cached = db.get_stt_evidence(connection, source_ref, sha)
     if cached is not None:
         return cached
     with tempfile.TemporaryDirectory(prefix="songhub-stt-") as workdir:
@@ -54,7 +54,7 @@ def gather_evidence(db_path: Path, video_id: str, audio: Path, aligner: Aligner,
     if observations is None:
         return None
     with db.connect(db_path) as connection:
-        db.put_stt_evidence(connection, video_id, sha, aligner.model, observations)
+        db.put_stt_evidence(connection, source_ref, sha, aligner.model, observations)
     return observations
 
 

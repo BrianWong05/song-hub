@@ -37,12 +37,14 @@ from songhub.source import (
     SourceProvider,
     SourceThrottled,
     VideoNotFound,
+    SOURCE_REF_RE,
     YtDlpProvider,
     ineligible_reason,
     is_long_video,
     looks_like_bot_check,
+    youtube_ref,
 )
-from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
+from songhub.urls import UnsupportedUrl, parse_pasted_url
 from songhub.volumes import RealVolumeGateway, VolumeGateway
 from songhub.worker import Worker, verify_and_store
 
@@ -73,7 +75,7 @@ class MetadataFields(BaseModel):
 
 
 class JobRequest(MetadataFields):
-    video_id: str = Field(pattern=VIDEO_ID_RE.pattern)
+    source_ref: str = Field(pattern=SOURCE_REF_RE.pattern)
 
 
 class ConfirmRequest(BaseModel):
@@ -209,16 +211,16 @@ def create_app(config: Config) -> FastAPI:
         reason = ineligible_reason(result)
         suggested = prefill(result)
         with db.connect(config.db_path) as connection:
-            existing = db.find_track(connection, result.video_id)
+            existing = db.find_track(connection, result.source_ref)
             similar = [
                 {"id": track["id"], "title": track["title"], "artist": track["artist"]}
                 for track in db.list_tracks(connection)
-                if track["video_id"] != result.video_id and titles_look_similar(suggested["title"], track["title"])
+                if track["source_ref"] != result.source_ref and titles_look_similar(suggested["title"], track["title"])
             ]
         return {
             "in_library_track_id": existing["id"] if existing else None,
             "similar_in_library": similar,
-            "video_id": result.video_id,
+            "source_ref": result.source_ref,
             "title": result.title,
             "channel": result.channel,
             "duration_seconds": result.duration_seconds,
@@ -279,7 +281,7 @@ def create_app(config: Config) -> FastAPI:
             raise HTTPException(status_code=400, detail="無法辨識的連結。請貼上公開 YouTube 影片連結，或輸入歌名、歌手搜尋。")
         try:
             if video_id is not None:
-                results = [source.video_info(video_id)]
+                results = [source.video_info(youtube_ref(video_id))]
             else:
                 results = source.search(q)
         except VideoNotFound:
@@ -299,7 +301,7 @@ def create_app(config: Config) -> FastAPI:
         if not ffmpeg.present:
             raise HTTPException(status_code=503, detail=f"找不到 ffmpeg，無法開始下載。請先執行：{ffmpeg.install_hint}")
         try:
-            info = source.video_info(request.video_id)
+            info = source.video_info(request.source_ref)
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled:
@@ -311,11 +313,11 @@ def create_app(config: Config) -> FastAPI:
             if reason is not None:
                 raise HTTPException(status_code=422, detail=reason)
         with db.connect(config.db_path) as connection:
-            if db.find_track(connection, request.video_id):
+            if db.find_track(connection, request.source_ref):
                 raise HTTPException(status_code=409, detail="這個影片已在曲庫，無需重新下載。")
-            if db.find_active_job(connection, request.video_id):
+            if db.find_active_job(connection, request.source_ref):
                 raise HTTPException(status_code=409, detail="這個影片已在佇列中。")
-            job = db.insert_job(connection, request.video_id, request.title, request.artist, request.album)
+            job = db.insert_job(connection, request.source_ref, request.title, request.artist, request.album)
         worker.nudge.set()
         return {"job": job}
 
@@ -395,12 +397,12 @@ def create_app(config: Config) -> FastAPI:
                 if config.stt_enabled:
                     # no manual exemption: cache-first evidence, running the
                     # resident aligner when needed — the same path as the pipeline
-                    observations = gather_evidence(config.db_path, track["video_id"], mp3,
+                    observations = gather_evidence(config.db_path, track["source_ref"], mp3,
                                                    aligner, timeout=config.stt_timeout)
                 else:
                     with db.connect(config.db_path) as connection:
                         observations = db.get_stt_evidence(
-                            connection, track["video_id"], file_sha256(mp3))
+                            connection, track["source_ref"], file_sha256(mp3))
             if observations:
                 confidence = verify_and_store(
                     config, track["title"], track["artist"], mp3, candidate, candidate_id, observations,

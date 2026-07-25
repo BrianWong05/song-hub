@@ -16,13 +16,13 @@ def test_pasted_watch_urls_resolve_to_the_single_video(client, url):
     response = client.get("/api/search", params={"q": url})
     assert response.status_code == 200
     results = response.json()["results"]
-    assert [r["video_id"] for r in results] == ["dQw4w9WgXcQ"]
+    assert [r["source_ref"] for r in results] == ["youtube:dQw4w9WgXcQ"]
 
 
 def test_playlist_parameter_is_stripped_to_the_single_video(client):
     url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLxyz123&index=4"
     response = client.get("/api/search", params={"q": url})
-    assert [r["video_id"] for r in response.json()["results"]] == ["dQw4w9WgXcQ"]
+    assert [r["source_ref"] for r in response.json()["results"]] == ["youtube:dQw4w9WgXcQ"]
 
 
 REJECTED_FORMS = [
@@ -41,6 +41,6 @@ def test_unsupported_urls_are_rejected_plainly(client, url):
     assert "無法辨識" in response.json()["detail"]
 
 
-def test_unknown_video_id_reports_source_gone(client):
+def test_unknown_source_ref_reports_source_gone(client):
     response = client.get("/api/search", params={"q": "https://youtu.be/AAAAAAAAAAA"})
     assert response.status_code == 404

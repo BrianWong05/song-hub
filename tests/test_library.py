@@ -4,7 +4,7 @@ from songhub.filenames import safe_component, stem
 HEADERS = {"X-SongHub": "1"}
 
 
-def seed_track_with_file(config, video_id="dQw4w9WgXcQ", title="喜帖街", artist="謝安琪", album="", lrc=False):
+def seed_track_with_file(config, source_ref="youtube:dQw4w9WgXcQ", title="喜帖街", artist="謝安琪", album="", lrc=False):
     artist_dir = config.library_dir / safe_component(artist)
     artist_dir.mkdir(parents=True, exist_ok=True)
     mp3 = artist_dir / f"{stem(artist, title)}.mp3"
@@ -13,7 +13,7 @@ def seed_track_with_file(config, video_id="dQw4w9WgXcQ", title="喜帖街", arti
         mp3.with_suffix(".lrc").write_text("[00:01.00]line", encoding="utf-8")
     with db.connect(config.db_path) as connection:
         return db.insert_track(
-            connection, video_id, title, artist, album,
+            connection, source_ref, title, artist, album,
             path=str(mp3.relative_to(config.data_dir)),
         )
 
@@ -59,8 +59,8 @@ def test_editing_artist_moves_to_new_artist_folder(client, config):
 
 
 def test_edit_rename_collision_gets_counter(client, config):
-    track = seed_track_with_file(config, video_id="dQw4w9WgXcQ", title="舊歌")
-    seed_track_with_file(config, video_id="live4w9WgXc", title="喜帖街")
+    track = seed_track_with_file(config, source_ref="youtube:dQw4w9WgXcQ", title="舊歌")
+    seed_track_with_file(config, source_ref="youtube:live4w9WgXc", title="喜帖街")
     assert edit(client, track["id"], title="喜帖街").status_code == 200
     names = sorted(p.name for p in (config.library_dir / "謝安琪").iterdir())
     assert names == ["謝安琪 - 喜帖街 (2).mp3", "謝安琪 - 喜帖街.mp3"]
@@ -100,8 +100,8 @@ def test_edit_requires_title_and_artist(client, config):
 
 
 def test_rescan_resolves_ghosts_and_surfaces_strangers(client, config):
-    ghost = seed_track_with_file(config, video_id="dQw4w9WgXcQ", title="喜帖街")
-    kept = seed_track_with_file(config, video_id="live4w9WgXc", title="年度之歌")
+    ghost = seed_track_with_file(config, source_ref="youtube:dQw4w9WgXcQ", title="喜帖街")
+    kept = seed_track_with_file(config, source_ref="youtube:live4w9WgXc", title="年度之歌")
     (config.data_dir / ghost["path"]).unlink()
     stray = config.library_dir / "陳奕迅" / "陳奕迅 - 富士山下.mp3"
     stray.parent.mkdir(parents=True)

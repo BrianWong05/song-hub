@@ -79,7 +79,7 @@ def test_shutdown_completes_while_a_stream_is_open(config):
 def test_job_progress_streams_over_sse(live_server):
     stream = urllib.request.urlopen(f"{live_server}/api/events", timeout=20)
 
-    body = json.dumps({"video_id": "dQw4w9WgXcQ", "title": "喜帖街", "artist": "謝安琪", "album": ""}).encode()
+    body = json.dumps({"source_ref": "youtube:dQw4w9WgXcQ", "title": "喜帖街", "artist": "謝安琪", "album": ""}).encode()
     request = urllib.request.Request(
         f"{live_server}/api/jobs", data=body, method="POST",
         headers={"X-SongHub": "1", "Content-Type": "application/json"},

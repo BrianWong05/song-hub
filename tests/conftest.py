@@ -129,7 +129,7 @@ def ffmpeg_missing(tmp_path, monkeypatch):
 
 def confirm(client, **overrides):
     body = {
-        "video_id": "dQw4w9WgXcQ",
+        "source_ref": "youtube:dQw4w9WgXcQ",
         "title": "喜帖街",
         "artist": "謝安琪",
         "album": "",
@@ -137,8 +137,8 @@ def confirm(client, **overrides):
     return client.post("/api/jobs", json=body, headers={"X-SongHub": "1"})
 
 
-def seed_track(config, video_id="dQw4w9WgXcQ", title="喜帖街", artist="謝安琪"):
+def seed_track(config, source_ref="youtube:dQw4w9WgXcQ", title="喜帖街", artist="謝安琪"):
     from songhub import db
 
     with db.connect(config.db_path) as connection:
-        return db.insert_track(connection, video_id, title, artist, "")
+        return db.insert_track(connection, source_ref, title, artist, "")

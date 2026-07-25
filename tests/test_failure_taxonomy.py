@@ -39,7 +39,7 @@ def test_transient_failure_can_be_retried_manually_to_success(client, config, so
 
 def test_source_gone_fails_permanently(client, config, source):
     job_id = queue_job(client)
-    source.fetch_error = VideoNotFound("dQw4w9WgXcQ")
+    source.fetch_error = VideoNotFound("youtube:dQw4w9WgXcQ")
     with start_worker_client(config) as worker_client:
         job = wait_for_job(worker_client, job_id)
         assert job["status"] == "failed"
@@ -60,7 +60,7 @@ def test_tooling_outdated_prescribes_the_update_path(client, config, source):
 
 def test_video_turned_ineligible_fails_out_of_scope(client, config, source):
     job_id = queue_job(client)
-    source.videos["dQw4w9WgXcQ"] = make_result(age_restricted=True)
+    source.videos["youtube:dQw4w9WgXcQ"] = make_result(age_restricted=True)
     with start_worker_client(config) as worker_client:
         job = wait_for_job(worker_client, job_id)
     assert job["status"] == "failed"

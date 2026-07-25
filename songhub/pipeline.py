@@ -121,7 +121,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
     try:
         report(stage="checking")
         try:
-            info = source.video_info(job["video_id"])
+            info = source.video_info(job["source_ref"])
         except Exception as error:
             raise _map_source_error(error) from error
         reason = ineligible_reason(info)
@@ -131,7 +131,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
         report(stage="fetching", progress=0.0)
         try:
             audio = source.fetch_audio(
-                job["video_id"], staging,
+                job["source_ref"], staging,
                 lambda percent, speed: report(stage="fetching", progress=percent, speed=speed),
             )
         except Exception as error:
@@ -151,7 +151,7 @@ def run_job(config: "Config", source: SourceProvider, job: dict[str, Any], repor
             raise JobFailure("transient", CONVERT_FAILED_DETAIL, result.stderr[-4000:])
 
         report(stage="tagging")
-        raw_thumb = source.fetch_thumbnail(job["video_id"])
+        raw_thumb = source.fetch_thumbnail(job["source_ref"])
         art = square_thumbnail(raw_thumb, staging) if raw_thumb else None
         tag_mp3(mp3, job["title"], job["artist"], job["album"], art)
 

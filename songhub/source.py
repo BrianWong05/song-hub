@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -5,6 +6,15 @@ from typing import Any, Protocol
 
 CANONICAL_WATCH_URL = "https://www.youtube.com/watch?v={video_id}"
 LONG_VIDEO_SECONDS = 20 * 60
+
+# A Library Track is identified by an Audio Source namespace and that source's
+# own identifier (#28). The namespace is yt-dlp's extractor key, lowercased.
+YOUTUBE_NAMESPACE = "youtube"
+SOURCE_REF_RE = re.compile(r"^[a-z0-9]+:[A-Za-z0-9_.-]+$")
+
+
+def youtube_ref(video_id: str) -> str:
+    return f"{YOUTUBE_NAMESPACE}:{video_id}"
 
 
 class VideoNotFound(Exception):
@@ -58,7 +68,7 @@ JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
 
 @dataclass(frozen=True)
 class SearchResult:
-    video_id: str
+    source_ref: str
     title: str
     channel: str
     duration_seconds: int | None
@@ -71,13 +81,13 @@ class SearchResult:
 class SourceProvider(Protocol):
     def search(self, query: str) -> list[SearchResult]: ...
 
-    def video_info(self, video_id: str) -> SearchResult: ...
+    def video_info(self, source_ref: str) -> SearchResult: ...
 
-    def fetch_audio(self, video_id: str, dest_dir: Path, on_progress: ProgressCallback) -> Path: ...
+    def fetch_audio(self, source_ref: str, dest_dir: Path, on_progress: ProgressCallback) -> Path: ...
 
-    def fetch_thumbnail(self, video_id: str) -> bytes | None: ...
+    def fetch_thumbnail(self, source_ref: str) -> bytes | None: ...
 
-    def fetch_captions(self, video_id: str) -> tuple[str, str] | None: ...
+    def fetch_captions(self, source_ref: str) -> tuple[str, str] | None: ...
 
 
 INELIGIBLE_REASONS = {
@@ -122,10 +132,19 @@ class YtDlpProvider:
             options["cookiefile"] = cookiefile
         return options
 
+    def _watch_url(self, source_ref: str) -> str:
+        """This provider serves YouTube only. Another Audio Source's identifier
+        would otherwise become a YouTube watch URL for an id that was never
+        YouTube's, and come back as 'source gone' instead of being refused."""
+        namespace, _, video_id = source_ref.partition(":")
+        if namespace != YOUTUBE_NAMESPACE or not video_id:
+            raise VideoNotFound(source_ref)
+        return CANONICAL_WATCH_URL.format(video_id=video_id)
+
     def _entry(self, info: dict[str, Any]) -> SearchResult:
         thumbnails = info.get("thumbnails") or []
         return SearchResult(
-            video_id=info["id"],
+            source_ref=youtube_ref(info["id"]),
             title=info.get("title") or "",
             channel=info.get("channel") or info.get("uploader") or "",
             duration_seconds=int(info["duration"]) if info.get("duration") else None,
@@ -147,20 +166,20 @@ class YtDlpProvider:
                 raise SourceThrottled(query) from error
         return [self._entry(entry) for entry in (info or {}).get("entries", [])]
 
-    def video_info(self, video_id: str) -> SearchResult:
+    def video_info(self, source_ref: str) -> SearchResult:
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import DownloadError
 
         with YoutubeDL(self._options()) as ydl:
             try:
-                info = ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=False)
+                info = ydl.extract_info(self._watch_url(source_ref), download=False)
             except DownloadError as error:
-                raise_for_download_error(error, video_id)
+                raise_for_download_error(error, source_ref)
         if info is None:
-            raise VideoNotFound(video_id)
+            raise VideoNotFound(source_ref)
         return self._entry(info)
 
-    def fetch_audio(self, video_id: str, dest_dir: Path, on_progress: ProgressCallback) -> Path:
+    def fetch_audio(self, source_ref: str, dest_dir: Path, on_progress: ProgressCallback) -> Path:
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import DownloadError
 
@@ -179,19 +198,19 @@ class YtDlpProvider:
         }
         with YoutubeDL(options) as ydl:
             try:
-                ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=True)
+                ydl.extract_info(self._watch_url(source_ref), download=True)
             except DownloadError as error:
-                raise_for_download_error(error, video_id)
+                raise_for_download_error(error, source_ref)
         files = [path for path in Path(dest_dir).iterdir() if path.name.startswith("source.")]
         if not files:
-            raise SourceThrottled(video_id)
+            raise SourceThrottled(source_ref)
         return files[0]
 
-    def fetch_thumbnail(self, video_id: str) -> bytes | None:
+    def fetch_thumbnail(self, source_ref: str) -> bytes | None:
         from urllib.request import urlopen
 
         try:
-            info = self.video_info(video_id)
+            info = self.video_info(source_ref)
             if not info.thumbnail_url:
                 return None
             with urlopen(info.thumbnail_url, timeout=10) as response:
@@ -199,7 +218,7 @@ class YtDlpProvider:
         except Exception:
             return None
 
-    def fetch_captions(self, video_id: str) -> tuple[str, str] | None:
+    def fetch_captions(self, source_ref: str) -> tuple[str, str] | None:
         """Creator-provided captions only (#10) — automatic captions are excluded."""
         from urllib.request import urlopen
 
@@ -207,7 +226,7 @@ class YtDlpProvider:
 
         try:
             with YoutubeDL(self._options()) as ydl:
-                info = ydl.extract_info(CANONICAL_WATCH_URL.format(video_id=video_id), download=False)
+                info = ydl.extract_info(self._watch_url(source_ref), download=False)
             picked = pick_caption_track((info or {}).get("subtitles") or {})
             if picked is None:
                 return None

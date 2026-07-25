@@ -28,7 +28,7 @@ def test_pipeline_gathers_and_caches_evidence(config, source):
         assert wait_for_job(client, job_id)["status"] == "done"
 
         with db.connect(config.db_path) as connection:
-            row = connection.execute("SELECT * FROM stt_evidence WHERE video_id = 'dQw4w9WgXcQ'").fetchone()
+            row = connection.execute("SELECT * FROM stt_evidence WHERE source_ref = 'youtube:dQw4w9WgXcQ'").fetchone()
         assert row is not None
         assert "城市燈光在窗邊慢慢退後" in row["observations"]
 

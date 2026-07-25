@@ -5,7 +5,7 @@ from pathlib import Path
 from songhub.source import SearchResult, VideoNotFound
 
 PUBLIC = SearchResult(
-    video_id="dQw4w9WgXcQ",
+    source_ref="youtube:dQw4w9WgXcQ",
     title="謝安琪《喜帖街》Official MV【HD】",
     channel="謝安琪 - Topic",
     duration_seconds=233,
@@ -21,7 +21,7 @@ class FakeSourceProvider:
     def __init__(self, videos=None, audio_file=None, thumb_bytes=None):
         if videos is None:
             videos = [PUBLIC]
-        self.videos = {video.video_id: video for video in videos}
+        self.videos = {video.source_ref: video for video in videos}
         self.audio_file = audio_file
         self.thumb_bytes = thumb_bytes
         self.fetch_error: Exception | None = None
@@ -30,15 +30,15 @@ class FakeSourceProvider:
     def search(self, query: str) -> list[SearchResult]:
         return list(self.videos.values())
 
-    def video_info(self, video_id: str) -> SearchResult:
+    def video_info(self, source_ref: str) -> SearchResult:
         try:
-            return self.videos[video_id]
+            return self.videos[source_ref]
         except KeyError:
-            raise VideoNotFound(video_id)
+            raise VideoNotFound(source_ref)
 
     fetch_calls = 0
 
-    def fetch_audio(self, video_id: str, dest_dir: Path, on_progress) -> Path:
+    def fetch_audio(self, source_ref: str, dest_dir: Path, on_progress) -> Path:
         self.fetch_calls += 1
         if self.fetch_error is not None:
             raise self.fetch_error
@@ -49,8 +49,8 @@ class FakeSourceProvider:
         on_progress(100.0, 2_000_000.0)
         return dest
 
-    def fetch_thumbnail(self, video_id: str) -> bytes | None:
+    def fetch_thumbnail(self, source_ref: str) -> bytes | None:
         return self.thumb_bytes
 
-    def fetch_captions(self, video_id: str) -> tuple[str, str] | None:
+    def fetch_captions(self, source_ref: str) -> tuple[str, str] | None:
         return self.captions
