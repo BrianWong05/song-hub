@@ -82,7 +82,7 @@ class Worker:
             duration = probe_duration(mp3)
             catalog = self.config.lyrics_catalog or LrclibClient()
             resolution, candidates = resolve_candidates(
-                job["source_ref"], job["artist"], job["title"], job["album"],
+                job["url"], job["artist"], job["title"], job["album"],
                 duration, self.source, catalog,
             )
         except WorkerCancelled:

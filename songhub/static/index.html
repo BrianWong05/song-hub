@@ -261,12 +261,12 @@
     <div>
       <span class="eyebrow">第一步 · 揀啱版本</span>
       <h1>你今日想帶邊首歌上車？</h1>
-      <p>搜尋歌名或歌手，也可以直接貼上 YouTube 網址。</p>
+      <p>搜尋歌名或歌手，也可以直接貼上音樂或影片網址。</p>
     </div>
     <div class="hero-search">
       <form class="search-box" id="search-form">
         <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
-        <input type="text" id="query" placeholder="輸入歌名、歌手，或貼上 YouTube 連結" autocomplete="off" autofocus aria-label="搜尋歌名、歌手或 YouTube 網址">
+        <input type="text" id="query" placeholder="輸入歌名、歌手，或貼上音樂／影片連結" autocomplete="off" autofocus aria-label="搜尋歌名、歌手或音樂網址">
         <button type="submit">搜尋</button>
       </form>
       <div id="yt-session"></div>
@@ -579,6 +579,7 @@ el("confirm-download").addEventListener("click", async () => {
   if (!selected) return;
   const body = {
     source_ref: selected.source_ref,
+    url: selected.url,
     title: el("f-title").value,
     artist: el("f-artist").value,
     album: el("f-album").value,

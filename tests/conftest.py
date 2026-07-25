@@ -134,6 +134,8 @@ def confirm(client, **overrides):
         "artist": "謝安琪",
         "album": "",
     } | overrides
+    # a real client posts the identity and the locator it got back from search
+    body.setdefault("url", f"https://www.youtube.com/watch?v={body['source_ref'].partition(':')[2]}")
     return client.post("/api/jobs", json=body, headers={"X-SongHub": "1"})
 
 

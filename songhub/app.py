@@ -33,22 +33,25 @@ from songhub.session import (
 )
 from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256, gather_evidence
 from songhub.source import (
+    SOURCE_REF_RE,
+    NotARecording,
     SearchResult,
     SourceProvider,
     SourceThrottled,
+    UnsupportedSource,
     VideoNotFound,
-    SOURCE_REF_RE,
     YtDlpProvider,
     ineligible_reason,
     is_long_video,
     looks_like_bot_check,
-    youtube_ref,
 )
-from songhub.urls import UnsupportedUrl, parse_pasted_url
+from songhub.urls import UnsupportedUrl, as_url
 from songhub.volumes import RealVolumeGateway, VolumeGateway
 from songhub.worker import Worker, verify_and_store
 
-VIDEO_GONE_DETAIL = "找不到這部影片，可能已被移除或設為私人。"
+VIDEO_GONE_DETAIL = "找不到這個錄音，可能已被移除或設為私人。"
+UNSUPPORTED_SOURCE_DETAIL = "這個網站不支援，無法從它下載音樂。"
+NOT_A_RECORDING_DETAIL = "這個連結是播放清單或頻道，請貼上單一首歌的連結。"
 SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -76,6 +79,7 @@ class MetadataFields(BaseModel):
 
 class JobRequest(MetadataFields):
     source_ref: str = Field(pattern=SOURCE_REF_RE.pattern)
+    url: str
 
 
 class ConfirmRequest(BaseModel):
@@ -221,6 +225,7 @@ def create_app(config: Config) -> FastAPI:
             "in_library_track_id": existing["id"] if existing else None,
             "similar_in_library": similar,
             "source_ref": result.source_ref,
+            "url": result.url,
             "title": result.title,
             "channel": result.channel,
             "duration_seconds": result.duration_seconds,
@@ -276,14 +281,15 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/api/search")
     def search(q: str) -> dict[str, object]:
         try:
-            video_id = parse_pasted_url(q)
+            url = as_url(q)
         except UnsupportedUrl:
-            raise HTTPException(status_code=400, detail="無法辨識的連結。請貼上公開 YouTube 影片連結，或輸入歌名、歌手搜尋。")
+            raise HTTPException(status_code=400, detail="無法辨識的連結。請貼上音樂或影片網址，或輸入歌名、歌手搜尋。")
         try:
-            if video_id is not None:
-                results = [source.video_info(youtube_ref(video_id))]
-            else:
-                results = source.search(q)
+            results = [source.resolve_url(url)] if url is not None else source.search(q)
+        except NotARecording:
+            raise HTTPException(status_code=400, detail=NOT_A_RECORDING_DETAIL)
+        except UnsupportedSource:
+            raise HTTPException(status_code=400, detail=UNSUPPORTED_SOURCE_DETAIL)
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled as throttled:
@@ -301,23 +307,31 @@ def create_app(config: Config) -> FastAPI:
         if not ffmpeg.present:
             raise HTTPException(status_code=503, detail=f"找不到 ffmpeg，無法開始下載。請先執行：{ffmpeg.install_hint}")
         try:
-            info = source.video_info(request.source_ref)
+            info = source.resolve_url(request.url)
+        except NotARecording:
+            raise HTTPException(status_code=400, detail=NOT_A_RECORDING_DETAIL)
+        except UnsupportedSource:
+            raise HTTPException(status_code=400, detail=UNSUPPORTED_SOURCE_DETAIL)
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled:
             # ponytail: throttled metadata fetch queues anyway — the job-run
             # re-check (#17) is the enforcing eligibility gate.
             info = None
+        # the resolved identity wins: a client could pair any source_ref with
+        # any link, and identity is what dedupe and the Library key on
+        source_ref = request.source_ref if info is None else info.source_ref
         if info is not None:
             reason = ineligible_reason(info)
             if reason is not None:
                 raise HTTPException(status_code=422, detail=reason)
         with db.connect(config.db_path) as connection:
-            if db.find_track(connection, request.source_ref):
-                raise HTTPException(status_code=409, detail="這個影片已在曲庫，無需重新下載。")
-            if db.find_active_job(connection, request.source_ref):
-                raise HTTPException(status_code=409, detail="這個影片已在佇列中。")
-            job = db.insert_job(connection, request.source_ref, request.title, request.artist, request.album)
+            if db.find_track(connection, source_ref):
+                raise HTTPException(status_code=409, detail="這個錄音已在曲庫，無需重新下載。")
+            if db.find_active_job(connection, source_ref):
+                raise HTTPException(status_code=409, detail="這個錄音已在佇列中。")
+            job = db.insert_job(connection, source_ref, request.url,
+                                request.title, request.artist, request.album)
         worker.nudge.set()
         return {"job": job}
 

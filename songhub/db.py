@@ -94,6 +94,17 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE stt_evidence RENAME COLUMN video_id TO source_ref",
         "UPDATE stt_evidence SET source_ref = 'youtube:' || source_ref",
     ],
+    # v11 — a Download Job carries the link it is fetched from (#29): only
+    # YouTube's locator can be rebuilt from an identifier, so every other
+    # Audio Source's has to be remembered
+    [
+        "ALTER TABLE jobs ADD COLUMN url TEXT NOT NULL DEFAULT ''",
+        # every row that predates this column is YouTube's, and YouTube is the
+        # one Audio Source whose locator can be rebuilt from an identifier —
+        # without this a queued job resumes with no link and cannot be fetched
+        "UPDATE jobs SET url = 'https://www.youtube.com/watch?v=' || substr(source_ref, 9)"
+        " WHERE url = '' AND source_ref LIKE 'youtube:%'",
+    ],
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -119,10 +130,11 @@ def init_db(path: Path) -> None:
             connection.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
 
 
-def insert_job(connection: sqlite3.Connection, source_ref: str, title: str, artist: str, album: str) -> dict[str, Any]:
+def insert_job(connection: sqlite3.Connection, source_ref: str, url: str,
+               title: str, artist: str, album: str) -> dict[str, Any]:
     cursor = connection.execute(
-        "INSERT INTO jobs (source_ref, title, artist, album) VALUES (?, ?, ?, ?)",
-        (source_ref, title, artist, album),
+        "INSERT INTO jobs (source_ref, url, title, artist, album) VALUES (?, ?, ?, ?, ?)",
+        (source_ref, url, title, artist, album),
     )
     row = connection.execute("SELECT * FROM jobs WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)

@@ -17,8 +17,8 @@ class ThrottledProvider(FakeSourceProvider):
     def search(self, query):
         raise SourceThrottled(query)
 
-    def video_info(self, source_ref):
-        raise SourceThrottled(source_ref)
+    def resolve_url(self, url):
+        raise SourceThrottled(url)
 
 
 def throttled_client(tmp_path, capturer=None):

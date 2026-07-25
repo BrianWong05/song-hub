@@ -1,6 +1,6 @@
 import pytest
 
-from songhub.source import SourceThrottled, ToolingOutdated, VideoNotFound
+from songhub.source import SourceThrottled, ToolingOutdated, UnsupportedSource, VideoNotFound
 from tests.conftest import confirm, start_worker_client, wait_for_job
 from tests.fake_source import make_result
 
@@ -44,6 +44,18 @@ def test_source_gone_fails_permanently(client, config, source):
         job = wait_for_job(worker_client, job_id)
         assert job["status"] == "failed"
         assert job["category"] == "source_gone"
+        assert job["attempts"] == 1
+        assert worker_client.post(f"/api/jobs/{job_id}/retry", headers=HEADERS).status_code == 409
+
+
+def test_an_unusable_audio_source_is_out_of_scope_and_never_retried(client, config, source):
+    """ADR 0002 — retrying a source yt-dlp cannot serve never succeeds."""
+    job_id = queue_job(client)
+    source.fetch_error = UnsupportedSource("https://example.com/whatever.mp4")
+    with start_worker_client(config) as worker_client:
+        job = wait_for_job(worker_client, job_id)
+        assert job["status"] == "failed"
+        assert job["category"] == "out_of_scope"
         assert job["attempts"] == 1
         assert worker_client.post(f"/api/jobs/{job_id}/retry", headers=HEADERS).status_code == 409
 

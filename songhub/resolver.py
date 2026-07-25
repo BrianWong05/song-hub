@@ -67,7 +67,7 @@ def manual_candidate(text: str) -> dict[str, Any]:
     return _candidate("manual", "manual", text, lines, synchronized)
 
 
-def resolve_candidates(source_ref: str, artist: str, title: str, album: str,
+def resolve_candidates(url: str, artist: str, title: str, album: str,
                        duration: int | None, source: SourceProvider,
                        catalog: LyricsCatalog) -> tuple[str, list[dict[str, Any]]]:
     """Returns (resolution, candidates). Without a verifier (#21), the best a
@@ -75,7 +75,7 @@ def resolve_candidates(source_ref: str, artist: str, title: str, album: str,
     candidates: list[dict[str, Any]] = []
 
     try:
-        captions = source.fetch_captions(source_ref)
+        captions = source.fetch_captions(url)
     except Exception:
         captions = None
     if captions is not None:

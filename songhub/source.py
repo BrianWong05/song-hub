@@ -4,21 +4,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-CANONICAL_WATCH_URL = "https://www.youtube.com/watch?v={video_id}"
 LONG_VIDEO_SECONDS = 20 * 60
 
 # A Library Track is identified by an Audio Source namespace and that source's
 # own identifier (#28). The namespace is yt-dlp's extractor key, lowercased.
-YOUTUBE_NAMESPACE = "youtube"
 SOURCE_REF_RE = re.compile(r"^[a-z0-9]+:[A-Za-z0-9_.-]+$")
-
-
-def youtube_ref(video_id: str) -> str:
-    return f"{YOUTUBE_NAMESPACE}:{video_id}"
 
 
 class VideoNotFound(Exception):
     pass
+
+
+class UnsupportedSource(Exception):
+    """No Audio Source Song Hub can use serves this link (ADR 0002)."""
+
+
+class NotARecording(UnsupportedSource):
+    """A served Audio Source, but the link points at a collection, not one recording."""
 
 
 class SourceThrottled(Exception):
@@ -69,6 +71,10 @@ JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
 @dataclass(frozen=True)
 class SearchResult:
     source_ref: str
+    # identity and locator are different things: pasting bilibili's av- and BV-
+    # forms of one recording yields one source_ref but two urls, and no Audio
+    # Source but YouTube can have its url rebuilt from an identifier
+    url: str
     title: str
     channel: str
     duration_seconds: int | None
@@ -81,13 +87,13 @@ class SearchResult:
 class SourceProvider(Protocol):
     def search(self, query: str) -> list[SearchResult]: ...
 
-    def video_info(self, source_ref: str) -> SearchResult: ...
+    def resolve_url(self, url: str) -> SearchResult: ...
 
-    def fetch_audio(self, source_ref: str, dest_dir: Path, on_progress: ProgressCallback) -> Path: ...
+    def fetch_audio(self, url: str, dest_dir: Path, on_progress: ProgressCallback) -> Path: ...
 
-    def fetch_thumbnail(self, source_ref: str) -> bytes | None: ...
+    def fetch_thumbnail(self, url: str) -> bytes | None: ...
 
-    def fetch_captions(self, source_ref: str) -> tuple[str, str] | None: ...
+    def fetch_captions(self, url: str) -> tuple[str, str] | None: ...
 
 
 INELIGIBLE_REASONS = {
@@ -124,6 +130,12 @@ class YtDlpProvider:
             # EJS solver scripts plus a runtime. yt-dlp only enables deno by
             # default, so name every runtime we can accept and let it choose.
             "js_runtimes": dict.fromkeys(JS_RUNTIMES, {}),
+            # ADR 0002 — a security control, not a tuning preference. Without
+            # -generic, yt-dlp hands anything it does not recognise, file://
+            # included, to the Generic extractor, which will fetch it.
+            "allowed_extractors": ["default", "-generic"],
+            # takes over what stripping the `list=` parameter used to do (#9)
+            "noplaylist": True,
         }
         cookiefile = self._cookiefile()
         if cookiefile:
@@ -132,21 +144,42 @@ class YtDlpProvider:
             options["cookiefile"] = cookiefile
         return options
 
-    def _watch_url(self, source_ref: str) -> str:
-        """This provider serves YouTube only. Another Audio Source's identifier
-        would otherwise become a YouTube watch URL for an id that was never
-        YouTube's, and come back as 'source gone' instead of being refused."""
-        namespace, _, video_id = source_ref.partition(":")
-        if namespace != YOUTUBE_NAMESPACE or not video_id:
-            raise VideoNotFound(source_ref)
-        return CANONICAL_WATCH_URL.format(video_id=video_id)
+    def _extract(self, url: str, options: dict[str, Any], download: bool) -> dict[str, Any]:
+        from yt_dlp import YoutubeDL
+        from yt_dlp.utils import DownloadError
+
+        with YoutubeDL(options) as ydl:
+            # `_ies` is yt-dlp's own allowed-extractor table, built from the
+            # allowed_extractors option — the single source of truth for what
+            # -generic excludes. Asking it here refuses an unusable link before
+            # any request leaves the machine, and cannot drift from the option.
+            if not any(extractor.suitable(url) for extractor in ydl._ies.values()):
+                raise UnsupportedSource(url)
+            try:
+                info = ydl.extract_info(url, download=download)
+            except DownloadError as error:
+                raise_for_download_error(error, url)
+        if info is None:
+            raise VideoNotFound(url)
+        return dict(info)
 
     def _entry(self, info: dict[str, Any]) -> SearchResult:
+        if info.get("_type") == "playlist":
+            # noplaylist collapses a video-plus-playlist link, but a link to a
+            # bare playlist or channel still extracts as a collection, and a
+            # collection is not a recording (playlist import is out of scope)
+            raise NotARecording(info.get("webpage_url") or info.get("id") or "")
         thumbnails = info.get("thumbnails") or []
+        # flat search entries carry ie_key and url; a full extraction carries
+        # extractor_key and webpage_url, and its id is the source's canonical
+        # one — which is why identity is taken from here and not from the link
+        namespace = (info.get("extractor_key") or info.get("ie_key") or "").lower()
+        creators = info.get("creators") or []
         return SearchResult(
-            source_ref=youtube_ref(info["id"]),
+            source_ref=f"{namespace}:{info['id']}",
+            url=info.get("webpage_url") or info.get("url") or "",
             title=info.get("title") or "",
-            channel=info.get("channel") or info.get("uploader") or "",
+            channel=info.get("channel") or info.get("uploader") or (creators[0] if creators else ""),
             duration_seconds=int(info["duration"]) if info.get("duration") else None,
             thumbnail_url=info.get("thumbnail") or (thumbnails[-1]["url"] if thumbnails else None),
             live_status=info.get("live_status") or "not_live",
@@ -155,6 +188,7 @@ class YtDlpProvider:
         )
 
     def search(self, query: str) -> list[SearchResult]:
+        """Typed queries search YouTube; other Audio Sources are reached by link."""
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import DownloadError
 
@@ -166,23 +200,10 @@ class YtDlpProvider:
                 raise SourceThrottled(query) from error
         return [self._entry(entry) for entry in (info or {}).get("entries", [])]
 
-    def video_info(self, source_ref: str) -> SearchResult:
-        from yt_dlp import YoutubeDL
-        from yt_dlp.utils import DownloadError
+    def resolve_url(self, url: str) -> SearchResult:
+        return self._entry(self._extract(url, self._options(), download=False))
 
-        with YoutubeDL(self._options()) as ydl:
-            try:
-                info = ydl.extract_info(self._watch_url(source_ref), download=False)
-            except DownloadError as error:
-                raise_for_download_error(error, source_ref)
-        if info is None:
-            raise VideoNotFound(source_ref)
-        return self._entry(info)
-
-    def fetch_audio(self, source_ref: str, dest_dir: Path, on_progress: ProgressCallback) -> Path:
-        from yt_dlp import YoutubeDL
-        from yt_dlp.utils import DownloadError
-
+    def fetch_audio(self, url: str, dest_dir: Path, on_progress: ProgressCallback) -> Path:
         def hook(status: dict[str, Any]) -> None:
             if status.get("status") != "downloading":
                 return
@@ -196,21 +217,17 @@ class YtDlpProvider:
             "outtmpl": str(Path(dest_dir) / "source.%(ext)s"),
             "progress_hooks": [hook],
         }
-        with YoutubeDL(options) as ydl:
-            try:
-                ydl.extract_info(self._watch_url(source_ref), download=True)
-            except DownloadError as error:
-                raise_for_download_error(error, source_ref)
+        self._extract(url, options, download=True)
         files = [path for path in Path(dest_dir).iterdir() if path.name.startswith("source.")]
         if not files:
-            raise SourceThrottled(source_ref)
+            raise SourceThrottled(url)
         return files[0]
 
-    def fetch_thumbnail(self, source_ref: str) -> bytes | None:
+    def fetch_thumbnail(self, url: str) -> bytes | None:
         from urllib.request import urlopen
 
         try:
-            info = self.video_info(source_ref)
+            info = self.resolve_url(url)
             if not info.thumbnail_url:
                 return None
             with urlopen(info.thumbnail_url, timeout=10) as response:
@@ -218,16 +235,13 @@ class YtDlpProvider:
         except Exception:
             return None
 
-    def fetch_captions(self, source_ref: str) -> tuple[str, str] | None:
+    def fetch_captions(self, url: str) -> tuple[str, str] | None:
         """Creator-provided captions only (#10) — automatic captions are excluded."""
         from urllib.request import urlopen
 
-        from yt_dlp import YoutubeDL
-
         try:
-            with YoutubeDL(self._options()) as ydl:
-                info = ydl.extract_info(self._watch_url(source_ref), download=False)
-            picked = pick_caption_track((info or {}).get("subtitles") or {})
+            info = self._extract(url, self._options(), download=False)
+            picked = pick_caption_track(info.get("subtitles") or {})
             if picked is None:
                 return None
             language, track_format = picked

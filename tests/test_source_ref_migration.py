@@ -1,4 +1,4 @@
-"""#28 — a Library collected before Source References survives the rename."""
+"""#28, #29 — a Library collected before these changes survives them."""
 
 import json
 import sqlite3
@@ -74,6 +74,14 @@ def test_library_tracks_survive_with_a_namespaced_source_ref(migrated_db):
 def test_queued_download_jobs_survive_with_a_namespaced_source_ref(migrated_db):
     with db.connect(migrated_db) as connection:
         assert db.find_active_job(connection, JOB_REF) is not None
+
+
+def test_a_job_queued_before_locators_existed_still_knows_where_to_fetch_from(migrated_db):
+    """#29 gave Download Jobs a url. A job queued before that would otherwise
+    resume with an empty link and fail as an unsupported source."""
+    with db.connect(migrated_db) as connection:
+        job = db.find_active_job(connection, JOB_REF)
+    assert job["url"] == "https://www.youtube.com/watch?v=AAAAAAAAAAA"
 
 
 def test_source_ref_stays_unique_after_migrating(migrated_db):
