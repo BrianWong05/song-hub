@@ -185,7 +185,9 @@
   .lyrics-card-heading em { border-radius: 999px; background: #fff2df; padding: 5px 9px; color: #b36822; font-size: 9px; font-style: normal; font-weight: 800; }
   .lyrics-card-heading em.verified { background: #e5f5ef; color: #28785f; }
   .lyrics-card-heading em.missing { background: #efefed; color: #747875; }
-  .lyrics-window { display: grid; height: 347px; align-content: start; gap: 2px; overflow-y: auto; border-radius: 12px; background: #f4f2ec; padding: 25px 13px; }
+  /* the mask fades the lines themselves, not just the backdrop, so a scrolled
+     list dissolves at both edges the way the prototype's clipped one does */
+  .lyrics-window { display: grid; height: 347px; align-content: start; gap: 2px; overflow-y: auto; border-radius: 12px; background: linear-gradient(#fbfaf6 0%, transparent 18%, transparent 82%, #fbfaf6 100%), #f4f2ec; padding: 25px 13px; -webkit-mask-image: linear-gradient(transparent 0, #000 9%, #000 91%, transparent 100%); mask-image: linear-gradient(transparent 0, #000 9%, #000 91%, transparent 100%); }
   .lyrics-window button { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 8px; border: 0; border-left: 2px solid transparent; border-radius: 0; background: transparent; padding: 10px 11px; color: #9a9b97; cursor: pointer; text-align: left; box-shadow: none; font-weight: 400; transition: 150ms ease; }
   .lyrics-window button:hover { background: rgba(255, 255, 255, 0.6); }
   .lyrics-window time { font-size: 10px; font-variant-numeric: tabular-nums; }
@@ -874,7 +876,9 @@ function renderLyricsView(track, payload, index = null) {
   cardSub.textContent = candidate
     ? `${candidate.lines.length} 行歌詞` + (synced.length > 1 ? `　·　第 ${current + 1} / ${synced.length} 份候選` : "")
     : "沒有可用的同步歌詞候選";
-  cardText.append(cardTitle, cardSub);
+  // appears once playback starts, so it never claims to be playing when it isn't
+  const playhead = document.createElement("small");
+  cardText.append(cardTitle, cardSub, playhead);
   const statusPill = document.createElement("em");
   statusPill.className = payload.lyrics_status;
   statusPill.textContent = LYRICS_LABELS[payload.lyrics_status] || payload.lyrics_status;
@@ -962,7 +966,16 @@ function renderLyricsView(track, payload, index = null) {
     card.append(original);
   }
 
+  const showPlayhead = () => {
+    playhead.textContent = audio.currentTime > 0
+      ? `${audio.paused ? "暫停於" : "正在播放"} ${clock(audio.currentTime)}`
+      : "";
+  };
+  audio.addEventListener("pause", showPlayhead);
+  audio.addEventListener("play", showPlayhead);
+
   audio.addEventListener("timeupdate", () => {
+    showPlayhead();
     elapsed.textContent = clock(audio.currentTime);
     if (audio.duration) slider.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
     const played = audio.duration ? audio.currentTime / audio.duration : 0;
