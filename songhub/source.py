@@ -15,28 +15,62 @@ class VideoNotFound(Exception):
     pass
 
 
-class UnsupportedSource(Exception):
+class SourceRefused(Exception):
+    """The Audio Source will not serve this recording, and no retry changes that.
+
+    Every subclass is one of #6's out-of-scope reasons: the retry policy is
+    shared, only the sentence the user reads differs.
+    """
+
+    detail = "這個來源無法下載，重試也不會成功。"
+
+
+class UnsupportedSource(SourceRefused):
     """No Audio Source Song Hub can use serves this link (ADR 0002)."""
+
+    detail = "這個網站不支援，無法從它下載音樂。"
 
 
 class NotARecording(UnsupportedSource):
     """A served Audio Source, but the link points at a collection, not one recording."""
 
+    detail = "這個連結是播放清單或頻道，請貼上單一首歌的連結。"
+
+
+class GeoRestricted(SourceRefused):
+    """The recording exists, but not from here."""
+
+    detail = "這個錄音在你的地區無法下載，換個網路才有機會，重試不會。"
+
+
+class LoginRequired(SourceRefused):
+    """The Audio Source wants an account Song Hub does not have."""
+
+    detail = "這個來源需要登入該網站的帳號才能下載，重試不會成功。"
+
 
 class SourceThrottled(Exception):
-    """YouTube temporarily refuses requests (bot check / rate limit / network)."""
+    """The Audio Source temporarily refuses requests (bot check / rate limit / network)."""
 
 
 class ToolingOutdated(Exception):
-    """yt-dlp failed in a way that suggests YouTube changed and an update is needed."""
+    """yt-dlp failed in a way that suggests the site changed and an update is needed."""
 
 
 GONE_MARKERS = ("video unavailable", "private video", "has been removed", "not available")
-OUTDATED_MARKERS = ("unable to extract", "unsupported url", "no video formats")
+OUTDATED_MARKERS = ("unable to extract", "no video formats")
+# yt-dlp's own wording when no extractor claims a link. The pre-check in
+# YtDlpProvider catches the pasted link itself, but an extractor can hand off
+# to a nested url_result that nothing serves, and that arrives only as text.
+UNSUPPORTED_MARKERS = ("unsupported url", "no suitable extractor")
 # YouTube's own wording when it wants a signed-in session, as opposed to a rate
 # limit or a network fault — which SourceThrottled also covers, and which no
 # amount of signing in would fix
 BOT_CHECK_MARKERS = ("not a bot", "sign in to confirm")
+# yt-dlp has no exception type for a login wall — raise_login_required is a
+# plain ExtractorError — so the marker is the flag hint yt-dlp itself appends,
+# which no site writes and every login hint contains one of
+LOGIN_MARKERS = ("--cookies", "--netrc", "--username")
 
 
 def looks_like_bot_check(message: str) -> bool:
@@ -45,21 +79,54 @@ def looks_like_bot_check(message: str) -> bool:
 
 
 def classify_download_error(message: str) -> str:
+    """String fallback, for the failures yt-dlp gives us no type for."""
     lowered = message.lower()
+    # Order is the whole design here, because yt-dlp appends its login hint to
+    # anything a signed-in session *might* have helped with — including the bot
+    # check and a private video. Both are settled before the login markers, or
+    # a throttle would read as permanent and a deleted video as a login wall.
+    if looks_like_bot_check(message):
+        return "throttled"
     if any(marker in lowered for marker in GONE_MARKERS):
         return "gone"
+    if any(marker in lowered for marker in UNSUPPORTED_MARKERS):
+        return "unsupported"
     if any(marker in lowered for marker in OUTDATED_MARKERS):
         return "outdated"
+    if any(marker in lowered for marker in LOGIN_MARKERS):
+        return "login"
     return "throttled"
 
 
 def raise_for_download_error(error: Exception, context: str) -> None:
-    kind = classify_download_error(str(error))
+    """Types first, yt-dlp's English second.
+
+    yt-dlp wraps whatever an extractor raised in a DownloadError and keeps the
+    original on `exc_info`, so a geo block can be recognised by type across
+    every Audio Source. The rest have no type, and the markers were written
+    against the one extractor whose wording we had seen — hence the ordering.
+    """
+    from yt_dlp.utils import ExtractorError, GeoRestrictedError
+
+    exc_info = getattr(error, "exc_info", None)
+    inner = exc_info[1] if exc_info and exc_info[1] is not None else error
+    message = str(error)
+    if isinstance(inner, GeoRestrictedError):
+        raise GeoRestricted(message) from error
+    kind = classify_download_error(message)
     if kind == "gone":
         raise VideoNotFound(context) from error
+    if kind == "unsupported":
+        raise UnsupportedSource(message) from error
     if kind == "outdated":
-        raise ToolingOutdated(str(error)) from error
-    raise SourceThrottled(str(error)) from error
+        raise ToolingOutdated(message) from error
+    if kind == "login":
+        raise LoginRequired(message) from error
+    if isinstance(inner, ExtractorError) and not inner.expected:
+        # yt-dlp flags the failures it anticipates; one it did not means the
+        # site moved under it, which no amount of retrying repairs
+        raise ToolingOutdated(message) from error
+    raise SourceThrottled(message) from error
 
 
 ProgressCallback = Callable[[float | None, float | None], None]

@@ -9,9 +9,9 @@ from mutagen.id3 import APIC, ID3, TALB, TIT2, TPE1, Encoding
 from songhub.filenames import safe_component, stem, unique_path
 from songhub.source import (
     SourceProvider,
+    SourceRefused,
     SourceThrottled,
     ToolingOutdated,
-    UnsupportedSource,
     VideoNotFound,
     ineligible_reason,
     looks_like_bot_check,
@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from songhub.app import Config
 
 GONE_DETAIL = "這個錄音已無法取得，可能已被移除或設為私人。"
-UNSUPPORTED_DETAIL = "這個來源無法下載，重試也不會成功。"
 TRANSIENT_DETAIL = "連線或來源暫時出錯，稍後可重試。"
 OUTDATED_DETAIL = "下載元件可能需要更新：請在專案目錄執行 git pull 後重新啟動。"
 CONVERT_FAILED_DETAIL = "音訊轉檔失敗，可重試；持續失敗時請查看詳細資料。"
@@ -51,9 +50,9 @@ class JobFailure(Exception):
 
 
 def _map_source_error(error: Exception) -> JobFailure:
-    if isinstance(error, UnsupportedSource):
-        # ADR 0002 — retrying a source yt-dlp cannot serve never succeeds
-        return JobFailure("out_of_scope", UNSUPPORTED_DETAIL, str(error))
+    if isinstance(error, SourceRefused):
+        # #30 — four reasons, one retry policy: none of them ever succeeds
+        return JobFailure("out_of_scope", error.detail, str(error))
     if isinstance(error, VideoNotFound):
         return JobFailure("source_gone", GONE_DETAIL, str(error))
     if isinstance(error, ToolingOutdated):

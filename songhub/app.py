@@ -34,11 +34,10 @@ from songhub.session import (
 from songhub.speech import ANALYSIS_TIMEOUT_SECONDS, SpeechAligner, file_sha256, gather_evidence
 from songhub.source import (
     SOURCE_REF_RE,
-    NotARecording,
     SearchResult,
     SourceProvider,
+    SourceRefused,
     SourceThrottled,
-    UnsupportedSource,
     VideoNotFound,
     YtDlpProvider,
     ineligible_reason,
@@ -50,9 +49,7 @@ from songhub.volumes import RealVolumeGateway, VolumeGateway
 from songhub.worker import Worker, verify_and_store
 
 VIDEO_GONE_DETAIL = "找不到這個錄音，可能已被移除或設為私人。"
-UNSUPPORTED_SOURCE_DETAIL = "這個網站不支援，無法從它下載音樂。"
-NOT_A_RECORDING_DETAIL = "這個連結是播放清單或頻道，請貼上單一首歌的連結。"
-SOURCE_THROTTLED_DETAIL = "YouTube 暫時限制了這部電腦的查詢，請稍後再試。"
+SOURCE_THROTTLED_DETAIL = "來源暫時限制了這部電腦的查詢，請稍後再試。"
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_PORT = 8356
@@ -286,10 +283,8 @@ def create_app(config: Config) -> FastAPI:
             raise HTTPException(status_code=400, detail="無法辨識的連結。請貼上音樂或影片網址，或輸入歌名、歌手搜尋。")
         try:
             results = [source.resolve_url(url)] if url is not None else source.search(q)
-        except NotARecording:
-            raise HTTPException(status_code=400, detail=NOT_A_RECORDING_DETAIL)
-        except UnsupportedSource:
-            raise HTTPException(status_code=400, detail=UNSUPPORTED_SOURCE_DETAIL)
+        except SourceRefused as refused:
+            raise HTTPException(status_code=400, detail=refused.detail)
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled as throttled:
@@ -308,10 +303,8 @@ def create_app(config: Config) -> FastAPI:
             raise HTTPException(status_code=503, detail=f"找不到 ffmpeg，無法開始下載。請先執行：{ffmpeg.install_hint}")
         try:
             info = source.resolve_url(request.url)
-        except NotARecording:
-            raise HTTPException(status_code=400, detail=NOT_A_RECORDING_DETAIL)
-        except UnsupportedSource:
-            raise HTTPException(status_code=400, detail=UNSUPPORTED_SOURCE_DETAIL)
+        except SourceRefused as refused:
+            raise HTTPException(status_code=400, detail=refused.detail)
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
         except SourceThrottled:
