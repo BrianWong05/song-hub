@@ -690,7 +690,8 @@ function renderTrack(track) {
   title.append(" ", badge);
   const meta = document.createElement("div");
   meta.className = "muted";
-  meta.textContent = track.album || "";
+  // the Audio Source is what tells two recordings of one Song apart (#31)
+  meta.textContent = [track.audio_source, track.album].filter(Boolean).join(" · ");
   info.append(title, meta);
   const editButton = document.createElement("button");
   editButton.className = "secondary";

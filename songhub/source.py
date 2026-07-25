@@ -163,6 +163,32 @@ class SourceProvider(Protocol):
     def fetch_captions(self, url: str) -> tuple[str, str] | None: ...
 
 
+# Traditional Chinese first, the site's own name second where it has no
+# Chinese one. yt-dlp serves ~1,750 sites and they cannot all be named here,
+# so anything absent falls back to its own namespace: untranslated, never blank.
+AUDIO_SOURCE_LABELS = {
+    "youtube": "YouTube",
+    "bilibili": "嗶哩嗶哩 Bilibili",
+    "qqmusic": "QQ 音樂",
+    "neteasemusic": "網易雲音樂",
+    "kuwo": "酷我音樂",
+    "youku": "優酷",
+    "weibo": "微博",
+}
+
+
+def audio_source_label(source_ref: str) -> str:
+    """The Audio Source a Source Reference names, as the user should read it."""
+    namespace, _, _ = source_ref.partition(":")
+    # one site owns several extractors — bilibili also answers as bilibiliaudio
+    # and bilibilibangumi — and two rows from one site must not read as two
+    # sites. No key here is a prefix of another, so first match wins safely.
+    return next(
+        (label for prefix, label in AUDIO_SOURCE_LABELS.items() if namespace.startswith(prefix)),
+        namespace,
+    )
+
+
 INELIGIBLE_REASONS = {
     "private": "私人影片，不在支援範圍",
     "needs_auth": "需要登入的影片，不在支援範圍",

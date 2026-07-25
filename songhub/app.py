@@ -40,6 +40,7 @@ from songhub.source import (
     SourceThrottled,
     VideoNotFound,
     YtDlpProvider,
+    audio_source_label,
     ineligible_reason,
     is_long_video,
     looks_like_bot_check,
@@ -336,7 +337,10 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/api/tracks")
     def tracks() -> dict[str, object]:
         with db.connect(config.db_path) as connection:
-            return {"tracks": db.list_tracks(connection)}
+            rows = db.list_tracks(connection)
+        return {"tracks": [
+            row | {"audio_source": audio_source_label(row["source_ref"])} for row in rows
+        ]}
 
     @app.get("/api/tracks/{track_id}/lyrics")
     def track_lyrics(track_id: int) -> dict[str, object]:

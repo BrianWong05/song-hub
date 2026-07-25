@@ -148,3 +148,28 @@ def test_track_without_art_returns_404(client, config):
     track = seed_track_with_file(config)
     assert client.get(f"/api/tracks/{track['id']}/art").status_code == 404
 
+
+def test_the_library_says_which_audio_source_each_track_came_from(client, config):
+    """#31 — two recordings of one Song from different Audio Sources sit side
+    by side by design, so the Library has to tell them apart."""
+    seed_track_with_file(config, source_ref="youtube:dQw4w9WgXcQ", title="喜帖街")
+    seed_track_with_file(config, source_ref="qqmusic:004MsGEo3DdNxV", title="喜帖街 (錄音室)")
+
+    tracks = client.get("/api/tracks").json()["tracks"]
+
+    labels = {track["title"]: track["audio_source"] for track in tracks}
+    assert labels["喜帖街"] == "YouTube"
+    assert labels["喜帖街 (錄音室)"] == "QQ 音樂"
+
+
+def test_one_site_with_several_extractors_still_reads_as_one_site(client, config):
+    seed_track_with_file(config, source_ref="bilibili:BV1x", title="喜帖街")
+    seed_track_with_file(config, source_ref="bilibiliaudio:au123", title="喜帖街 (音樂區)")
+    labels = {t["title"]: t["audio_source"] for t in client.get("/api/tracks").json()["tracks"]}
+    assert labels["喜帖街"] == labels["喜帖街 (音樂區)"] == "嗶哩嗶哩 Bilibili"
+
+
+def test_an_unlabelled_audio_source_still_names_itself(client, config):
+    """1,750 sites cannot all be translated; an untranslated name beats a blank."""
+    seed_track_with_file(config, source_ref="zhihu:1234567", title="富士山下")
+    assert client.get("/api/tracks").json()["tracks"][0]["audio_source"] == "zhihu"
