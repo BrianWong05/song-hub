@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song Hub — 廣東歌收藏工具</title>
+<style>
+  /* Design language ported from the core-flow prototype, variant A. */
+  :root {
+    --ink: #191b1d;
+    --muted: #6d706f;
+    --line: #deddd8;
+    --paper: #fffefa;
+    --coral: #ef5b42;
+    --coral-dark: #c83d29;
+    --mint: #2cc8a0;
+    --amber: #fff2df;
+    --amber-ink: #683b14;
+    --shell: min(1240px, calc(100% - 48px));
+  }
+  * { box-sizing: border-box; }
+  /* an explicit display on a flex/grid box otherwise beats the hidden attribute */
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
+    background: radial-gradient(circle at 78% 7%, rgba(252, 192, 143, 0.24), transparent 26%), #f8f6f1;
+    color: var(--ink);
+    font-synthesis: none;
+    overflow-x: hidden;
+  }
+  svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .icon { display: inline-flex; width: 19px; height: 19px; flex: 0 0 auto; }
+  input, button, textarea, select { font: inherit; }
+
+  /* header */
+  .a-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; width: var(--shell); margin: 0 auto; padding: 22px 0; }
+  .brand { display: inline-flex; align-items: center; gap: 11px; color: inherit; text-decoration: none; }
+  .brand-mark { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 13px; background: var(--ink); color: #fff; }
+  .brand-mark .icon { width: 21px; height: 21px; }
+  .brand > span:last-child { display: grid; gap: 1px; }
+  .brand strong { font-size: 16px; letter-spacing: -0.02em; }
+  .brand small { color: var(--muted); font-size: 10px; letter-spacing: 0.08em; }
+  .a-stepper { display: flex; align-items: center; gap: 12px; }
+  .a-stepper span { display: flex; align-items: center; gap: 6px; color: #9a9b99; font-size: 11px; font-weight: 700; }
+  .a-stepper b { display: grid; width: 22px; height: 22px; place-items: center; border: 1px solid #cbc9c4; border-radius: 999px; font-size: 10px; }
+  .a-stepper .is-active { color: var(--ink); }
+  .a-stepper .is-active b { border-color: var(--coral); background: var(--coral); color: #fff; }
+  .a-stepper i { width: 30px; height: 1px; background: #d8d6d0; }
+  #ffmpeg-status { justify-self: end; color: var(--muted); font-size: 11px; text-align: right; }
+
+  /* hero + search */
+  .a-hero { display: flex; align-items: end; justify-content: space-between; gap: 36px; width: var(--shell); margin: 44px auto 28px; }
+  .eyebrow { color: var(--coral); font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+  .a-hero h1 { max-width: 590px; margin: 8px 0; font-family: Georgia, "Noto Serif TC", serif; font-size: clamp(30px, 4vw, 52px); font-weight: 500; letter-spacing: -0.045em; line-height: 1.08; }
+  .a-hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .hero-search { width: min(620px, 100%); }
+  .search-box { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); padding: 7px 7px 7px 16px; box-shadow: 0 15px 40px rgba(36, 32, 25, 0.08); }
+  .search-box > .icon { color: #8b8d8c; }
+  .search-box input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); }
+  .search-box button { border: 0; border-radius: 10px; background: var(--ink); padding: 11px 22px; color: #fff; cursor: pointer; font-weight: 700; }
+
+  /* layout */
+  .a-content { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 26px; width: var(--shell); margin: 0 auto; align-items: start; }
+  .a-results { border: 1px solid #e0ded8; border-radius: 18px; background: rgba(255, 254, 250, 0.82); padding: 24px; }
+  .panel { width: var(--shell); margin: 26px auto 0; border: 1px solid #e0ded8; border-radius: 18px; background: rgba(255, 254, 250, 0.82); padding: 24px; }
+  .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .section-heading h2 { margin: 5px 0 0; font-size: 19px; letter-spacing: -0.02em; }
+  .hint { color: #898a88; font-size: 10px; }
+
+  /* buttons */
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 10px; background: var(--coral); padding: 11px 16px; color: #fff; cursor: pointer; font-weight: 750; box-shadow: 0 8px 18px rgba(239, 91, 66, 0.18); }
+  button:hover { background: var(--coral-dark); }
+  button.secondary { border: 1px solid var(--line); background: transparent; color: var(--muted); font-weight: 600; box-shadow: none; padding: 9px 13px; font-size: 12px; }
+  button.secondary:hover { border-color: #aaa; background: transparent; color: var(--ink); }
+  button:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+  button:disabled:hover { background: var(--coral); }
+  .full { width: 100%; }
+
+  /* result + track rows */
+  ul.results { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+  ul.results li { display: flex; align-items: center; gap: 16px; border: 1px solid transparent; border-radius: 14px; padding: 9px; }
+  ul.results li:hover { background: #f6f3ec; }
+  ul.results li.is-selected { border-color: #f0b1a4; background: #fff6f3; box-shadow: 0 6px 22px rgba(125, 64, 49, 0.07); }
+  .result-art { position: relative; display: grid; width: 118px; height: 72px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: 11px; color: #fff; background: linear-gradient(135deg, #182a4d 0%, #dc5e4a 62%, #ffc26f 100%); }
+  .result-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .art-note { position: absolute; font-family: Georgia, serif; font-size: 30px; opacity: 0.8; transform: rotate(-8deg); }
+  .art-duration { position: absolute; right: 6px; bottom: 6px; z-index: 2; border-radius: 5px; background: rgba(0, 0, 0, 0.66); padding: 3px 5px; font-size: 9px; font-weight: 750; }
+  .result-main { display: grid; min-width: 0; flex: 1; gap: 4px; }
+  .result-title { font-size: 16px; font-weight: 700; }
+  .muted { color: var(--muted); font-size: 11px; }
+  .warn { color: #9a4b00; }
+  .error { color: #a33; font-size: 12px; }
+  code { background: #f3efe8; padding: 0.15rem 0.4rem; border-radius: 4px; }
+
+  .badge { display: inline-flex; width: max-content; border-radius: 999px; background: #fff0ec; padding: 4px 9px; color: var(--coral-dark); font-size: 11px; font-weight: 800; margin-left: 6px; vertical-align: middle; }
+  .badge.blocked { background: #f6e3e0; color: #a33; }
+  .badge.long { background: var(--amber); color: #9a4b00; }
+  .badge.owned { background: #e2f4ec; color: #17795c; }
+
+  /* selected-version panel */
+  .a-decision { position: relative; border-radius: 18px; background: #202526; padding: 18px; color: #fff; box-shadow: 0 20px 50px rgba(16, 20, 21, 0.18); }
+  .a-decision > .eyebrow { display: block; margin: 3px 0 12px; color: #f5aa97; }
+  .a-decision h2 { margin: 11px 0 3px; font-family: Georgia, "Noto Serif TC", serif; font-size: 22px; font-weight: 500; }
+  .a-decision label { display: block; margin: 12px 0 4px; color: rgba(255, 255, 255, 0.5); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+  .a-decision input[type=text] { width: 100%; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 9px; background: rgba(255, 255, 255, 0.06); padding: 9px 11px; color: #fff; font-size: 13px; }
+  .a-decision input[type=text]:focus { outline: 0; border-color: var(--coral); }
+  .a-decision .microcopy { margin: 10px 0 0; color: rgba(255, 255, 255, 0.42); font-size: 9px; text-align: center; }
+  .a-decision .actions { display: grid; gap: 8px; margin-top: 16px; }
+  .a-decision button.secondary { border-color: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.7); }
+  .a-decision button.secondary:hover { border-color: rgba(255, 255, 255, 0.45); color: #fff; }
+  .a-decision .notice { background: rgba(255, 255, 255, 0.07); border: 0; color: #ffd9ad; }
+  .decision-empty { padding: 26px 8px 30px; color: rgba(255, 255, 255, 0.44); font-size: 11px; text-align: center; line-height: 1.7; }
+  .decision-empty .icon { display: block; width: 26px; height: 26px; margin: 0 auto 10px; color: rgba(255, 255, 255, 0.3); }
+
+  /* queue bar */
+  .a-now { display: grid; grid-template-columns: 205px minmax(0, 1fr); align-items: start; gap: 18px; width: var(--shell); margin: 22px auto 0; border-top: 1px solid #dedbd4; padding: 18px 0; }
+  .now-title { display: flex; align-items: center; gap: 10px; }
+  .now-title > span { display: grid; width: 35px; height: 35px; place-items: center; border-radius: 10px; background: #e8e6df; }
+  .now-title div { display: grid; gap: 2px; }
+  .now-title strong { font-size: 11px; }
+  .now-title small { color: var(--muted); font-size: 9px; }
+  #queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  #queue li { display: grid; gap: 5px; border-radius: 10px; background: rgba(255, 254, 250, 0.7); padding: 9px 12px; font-size: 11px; }
+  #queue li > div:first-child { font-weight: 700; }
+  #queue pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; background: #f3efe8; padding: 0.5rem; border-radius: 6px; font-size: 10px; margin: 4px 0 0; }
+  #queue details summary { cursor: pointer; font-size: 10px; color: var(--muted); }
+  #queue button.secondary { justify-self: start; padding: 6px 10px; font-size: 10px; }
+  .progress { height: 5px; overflow: hidden; border-radius: 999px; background: #e9e7e2; }
+  .progress i { display: block; height: 100%; border-radius: inherit; background: var(--mint); }
+
+  /* notices */
+  .notice { border-radius: 10px; background: var(--amber); border: 1px solid #f0dcc0; padding: 10px 12px; margin-top: 8px; color: var(--amber-ink); font-size: 11px; }
+
+  /* USB + session rows */
+  .stack { display: grid; gap: 4px; }
+  .stack label { font-size: 12px; }
+  #yt-session { margin-top: 12px; color: var(--muted); font-size: 11px; }
+  #yt-session button { padding: 7px 12px; font-size: 11px; }
+
+  /* 確認歌詞 — ported from the confirm-lyrics prototype, variant A */
+  .guided-title { display: flex; align-items: end; justify-content: space-between; gap: 30px; width: var(--shell); margin: 40px auto 22px; }
+  .guided-title h1 { margin: 7px 0 8px; font-family: Georgia, "Noto Serif TC", serif; font-size: clamp(30px, 3.6vw, 48px); font-weight: 500; letter-spacing: -0.045em; line-height: 1.1; }
+  .guided-title p { max-width: 690px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+  .review-reason { display: flex; align-items: center; gap: 10px; min-width: 250px; border: 1px solid #f0c594; border-radius: 11px; background: #fff5e7; padding: 12px; color: #754317; }
+  .review-reason > .icon { color: #d97b27; }
+  .review-reason span { display: grid; gap: 2px; }
+  .review-reason strong { font-size: 10px; }
+  .review-reason small { color: #a26d3d; font-size: 9px; }
+
+  .guided-review-grid { display: grid; grid-template-columns: 390px minmax(0, 1fr); gap: 18px; width: var(--shell); margin: 0 auto; align-items: start; }
+  .guided-player-card, .guided-lyrics-card { border: 1px solid #dfddd7; border-radius: 17px; background: rgba(255, 254, 250, 0.88); padding: 19px; }
+  .album-art { position: relative; display: grid; height: 220px; place-items: center; overflow: hidden; border-radius: 14px; background: radial-gradient(circle at 68% 28%, rgba(255, 214, 158, 0.85), transparent 24%), linear-gradient(145deg, #27204b 0%, #b84c63 55%, #ff9759 100%); color: #fff; }
+  .album-art::before { position: absolute; width: 270px; height: 270px; border: 33px solid rgba(255, 255, 255, 0.1); border-radius: 999px; content: ""; }
+  .album-art > span { position: relative; z-index: 1; font-family: Georgia, serif; font-size: 70px; }
+  .album-art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .album-art > em { position: absolute; right: 10px; bottom: 10px; z-index: 2; border-radius: 5px; background: rgba(0, 0, 0, 0.6); padding: 4px 6px; font-size: 9px; font-style: normal; }
+  .track-meta { padding: 16px 2px; }
+  .source-pill { display: inline-flex; border-radius: 999px; background: #e7f5f0; padding: 4px 8px; color: #25775f; font-size: 9px; font-weight: 800; }
+  .track-meta h2 { margin: 10px 0 2px; font-family: Georgia, "Noto Serif TC", serif; font-size: 24px; font-weight: 500; }
+  .track-meta > p { margin: 0 0 14px; color: #777a77; font-size: 10px; }
+  .track-meta dl { display: grid; gap: 7px; margin: 0; border-top: 1px solid #e5e2dc; padding-top: 12px; }
+  .track-meta dl div { display: flex; justify-content: space-between; gap: 10px; font-size: 10px; }
+  .track-meta dt { color: #92938f; }
+  .track-meta dd { margin: 0; font-weight: 700; }
+
+  .waveform { position: relative; height: 44px; margin: 4px 0 11px; overflow: hidden; }
+  .waveform > span { display: flex; height: 100%; align-items: center; gap: 2px; }
+  .waveform i { min-width: 2px; flex: 1; border-radius: 999px; background: #d9d7d2; }
+  .waveform i.is-past { background: var(--coral); }
+  .player-controls { display: grid; grid-template-columns: 42px 46px minmax(120px, 1fr) 46px; align-items: center; gap: 9px; }
+  .play-button { display: grid; width: 42px; height: 42px; place-items: center; border: 0; border-radius: 999px; background: var(--ink); color: #fff; cursor: pointer; box-shadow: none; padding: 0; }
+  .play-button:hover { background: #000; }
+  .play-button .icon { width: 17px; height: 17px; }
+  .player-controls > span { color: #777a78; font-size: 10px; font-variant-numeric: tabular-nums; }
+  .player-controls > span:last-child { text-align: right; }
+  .time-slider { width: 100%; height: 4px; accent-color: var(--coral); cursor: pointer; }
+
+  .lyrics-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 2px 14px; }
+  .lyrics-card-heading > span { display: grid; gap: 2px; }
+  .lyrics-card-heading strong { font-size: 12px; }
+  .lyrics-card-heading small { color: #8c8e8a; font-size: 9px; }
+  .lyrics-card-heading em { border-radius: 999px; background: #fff2df; padding: 5px 9px; color: #b36822; font-size: 9px; font-style: normal; font-weight: 800; }
+  .lyrics-card-heading em.verified { background: #e5f5ef; color: #28785f; }
+  .lyrics-card-heading em.missing { background: #efefed; color: #747875; }
+  .lyrics-window { display: grid; height: 347px; align-content: start; gap: 2px; overflow-y: auto; border-radius: 12px; background: #f4f2ec; padding: 25px 13px; }
+  .lyrics-window button { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 8px; border: 0; border-left: 2px solid transparent; border-radius: 0; background: transparent; padding: 10px 11px; color: #9a9b97; cursor: pointer; text-align: left; box-shadow: none; font-weight: 400; transition: 150ms ease; }
+  .lyrics-window button:hover { background: rgba(255, 255, 255, 0.6); }
+  .lyrics-window time { font-size: 10px; font-variant-numeric: tabular-nums; }
+  .lyrics-window span { font-size: 12px; }
+  .lyrics-window button.is-past { color: #777a77; }
+  .lyrics-window button.is-active { border-left-color: var(--coral); background: #fff; color: #1e2020; box-shadow: 0 7px 22px rgba(58, 50, 40, 0.08); }
+  .lyrics-window button.is-active time { color: var(--coral); font-weight: 800; }
+  .lyrics-window button.is-active span { font-size: 17px; font-weight: 750; }
+
+  .offset-controls { border-top: 1px solid #e3e1db; padding-top: 18px; margin-top: 14px; }
+  .offset-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .offset-heading strong { font-size: 11px; }
+  .offset-heading output { border-radius: 7px; background: #f0eee9; padding: 6px 8px; color: #444947; font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .offset-controls > p { margin: 7px 0 12px; color: #888a87; font-size: 10px; }
+  .offset-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 5px; }
+  .offset-buttons button { border: 1px solid #ddd9d1; border-radius: 7px; background: #fff; padding: 9px 5px; color: #646865; cursor: pointer; font-size: 10px; font-weight: 700; box-shadow: none; }
+  .offset-buttons button:hover { border-color: #aaa9a3; background: #fff; }
+  .offset-buttons .recommended { border-color: #efad9d; background: #fff1ed; color: #b8402c; }
+
+  .guided-bottom { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: var(--shell); margin: 16px auto 40px; border-top: 1px solid #ddd9d2; padding: 16px 0; }
+  .guided-bottom > span { display: grid; gap: 2px; }
+  .guided-bottom strong { font-size: 11px; }
+  .guided-bottom small { color: #858784; font-size: 9px; }
+  .decision-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+  .decision-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 10px; padding: 12px 15px; cursor: pointer; font-size: 11px; font-weight: 800; }
+  .secondary-action { border: 1px solid #d6d4ce; background: transparent; color: #676b68; box-shadow: none; }
+  .secondary-action:hover { background: transparent; border-color: #aaa; color: var(--ink); }
+  .approve-action { border: 0; background: var(--coral); color: #fff; box-shadow: 0 8px 18px rgba(239, 91, 66, 0.18); }
+  .manual-paste { width: var(--shell); margin: 0 auto; }
+  .manual-paste summary { cursor: pointer; color: var(--muted); font-size: 11px; padding: 10px 0; }
+  .manual-paste textarea { width: 100%; min-height: 6rem; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 12px; }
+
+  @media (max-width: 900px) {
+    .guided-review-grid { grid-template-columns: minmax(0, 1fr); }
+    .guided-title { flex-direction: column; align-items: stretch; }
+    .guided-bottom { flex-direction: column; align-items: stretch; }
+  }
+
+  @media (max-width: 900px) {
+    .a-content { grid-template-columns: minmax(0, 1fr); }
+    .a-hero { flex-direction: column; align-items: stretch; }
+    .a-header { grid-template-columns: 1fr auto; }
+    .a-stepper { display: none; }
+    .a-now { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div id="lan-banner" hidden style="background:#a33;color:#fff;padding:0.5rem 2rem;font-size:0.9rem">
+  ⚠️ 目前對整個 Wi-Fi 開放且未設定密碼 — 同一網路上的任何人都能控制 Song Hub。重新啟動並設定密碼可加上保護。
+</div>
+
+<header class="a-header">
+  <a class="brand" href="/" aria-label="Song Hub">
+    <span class="brand-mark"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span></span>
+    <span><strong>Song Hub</strong><small>廣東歌收藏工具</small></span>
+  </a>
+  <div class="a-stepper" id="stepper" aria-label="流程">
+    <span data-step="1"><b>1</b>找歌曲</span>
+    <i></i>
+    <span data-step="2"><b>2</b>確認歌詞</span>
+    <i></i>
+    <span data-step="3"><b>3</b>放入 USB</span>
+  </div>
+  <span id="ffmpeg-status">檢查中…</span>
+</header>
+
+<main>
+<div id="main-view">
+  <section class="a-hero">
+    <div>
+      <span class="eyebrow">第一步 · 揀啱版本</span>
+      <h1>你今日想帶邊首歌上車？</h1>
+      <p>搜尋歌名或歌手，也可以直接貼上 YouTube 網址。</p>
+    </div>
+    <div class="hero-search">
+      <form class="search-box" id="search-form">
+        <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
+        <input type="text" id="query" placeholder="輸入歌名、歌手，或貼上 YouTube 連結" autocomplete="off" autofocus aria-label="搜尋歌名、歌手或 YouTube 網址">
+        <button type="submit">搜尋</button>
+      </form>
+      <div id="yt-session"></div>
+    </div>
+  </section>
+
+  <section class="a-content">
+    <div class="a-results">
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow">搜尋結果</span>
+          <h2 id="results-heading">還沒有搜尋</h2>
+        </div>
+        <span class="hint">請根據頻道、長度和版本選擇</span>
+      </div>
+      <p id="search-error" class="error" hidden></p>
+      <ul class="results" id="results"></ul>
+    </div>
+
+    <aside class="a-decision">
+      <span class="eyebrow">已選版本</span>
+      <div id="confirm-empty" class="decision-empty">
+        <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>
+        還沒有揀版本。<br>搜尋後在左邊選一個版本，<br>這裡會顯示要確認的資料。
+      </div>
+      <div id="confirm-panel" hidden>
+        <h2 id="confirm-heading"></h2>
+        <div id="confirm-warnings"></div>
+        <label for="f-title">歌名</label>
+        <input type="text" id="f-title">
+        <label for="f-artist">歌手</label>
+        <input type="text" id="f-artist">
+        <label for="f-album">專輯（可留空）</label>
+        <input type="text" id="f-album">
+        <div class="actions">
+          <button id="confirm-download" class="full">加入下載佇列</button>
+          <button class="secondary full" id="confirm-cancel">返回</button>
+        </div>
+        <p id="confirm-error" class="error" hidden></p>
+        <p class="microcopy">確認一次即為準；之後檔名、標籤、歌詞搜尋都以此為準。</p>
+      </div>
+    </aside>
+  </section>
+
+  <section class="a-now">
+    <div class="now-title">
+      <span><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></span></span>
+      <div><strong>進行中的工作</strong><small id="queue-count">目前沒有下載工作</small></div>
+    </div>
+    <ul id="queue"></ul>
+  </section>
+
+  <section class="panel">
+    <div class="section-heading">
+      <div>
+        <span class="eyebrow">第二步 · 確認歌詞</span>
+        <h2>曲庫</h2>
+      </div>
+      <button class="secondary" id="rescan">重新掃描</button>
+    </div>
+    <p id="rescan-report" class="muted" hidden></p>
+    <ul class="results" id="library"></ul>
+  </section>
+
+  <section class="panel" id="export-section">
+    <div class="section-heading">
+      <div>
+        <span class="eyebrow">第三步 · 放入 USB</span>
+        <h2>匯出到隨身碟</h2>
+      </div>
+      <button class="secondary" id="export-refresh">重新整理隨身碟</button>
+    </div>
+    <div id="export-tracks" class="muted">曲庫還沒有歌曲。</div>
+    <div id="export-volumes" class="muted">尋找隨身碟中…</div>
+    <div class="actions" style="margin-top:14px">
+      <button id="export-check">檢查並匯出</button>
+    </div>
+    <div id="export-plan"></div>
+    <div id="export-progress" class="muted" hidden></div>
+    <div id="export-result"></div>
+    <p id="export-error" class="error" hidden></p>
+  </section>
+</div>
+
+<div id="lyrics-view" hidden>
+  <section class="guided-title">
+    <div>
+      <span class="eyebrow">第二步 · 對一對時間</span>
+      <h1>確認歌詞有沒有跟上音樂</h1>
+      <p>按播放聽幾句，看右邊的歌詞有沒有跟上。如果早了或慢了，用下面的按鈕整體調整，再確認。</p>
+    </div>
+    <div class="review-reason" id="lyrics-reason" hidden>
+      <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span>
+      <span><strong id="lyrics-reason-title"></strong><small id="lyrics-reason-detail"></small></span>
+    </div>
+  </section>
+  <section class="guided-review-grid">
+    <article class="guided-player-card" id="lyrics-player"></article>
+    <article class="guided-lyrics-card" id="lyrics-card"></article>
+  </section>
+  <details class="manual-paste" id="lyrics-manual">
+    <summary>找到更好的歌詞？貼上你自己的 LRC 或純文字</summary>
+    <textarea id="manual-text" placeholder="貼上 LRC（含時間標記）或純文字歌詞…"></textarea>
+    <div class="decision-actions" style="margin-top:8px">
+      <button class="secondary-action" id="manual-apply">使用貼上的歌詞</button>
+    </div>
+  </details>
+  <section class="guided-bottom">
+    <span><strong>歌詞看起來不對？</strong><small>可以換另一份候選，或保留 MP3 不要歌詞 — 音樂不會受影響。</small></span>
+    <div class="decision-actions" id="lyrics-actions"></div>
+  </section>
+  <p id="lyrics-error" class="error" hidden style="width:var(--shell);margin:0 auto 30px"></p>
+</div>
+</main>
+<script>
+
+const HEADERS = { "X-SongHub": "1", "Content-Type": "application/json" };
+let selected = null;
+
+function el(id) { return document.getElementById(id); }
+
+function setStep(step) {
+  for (const node of document.querySelectorAll("#stepper span")) {
+    node.classList.toggle("is-active", Number(node.dataset.step) === step);
+  }
+}
+setStep(1);
+
+function showConfirmPanel(on) {
+  el("confirm-panel").hidden = !on;
+  el("confirm-empty").hidden = on;
+}
+
+function formatDuration(seconds) {
+  if (seconds == null) return "";
+  const m = Math.floor(seconds / 60), s = String(seconds % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+const STT_LABELS = { starting: "啟動中", restarting: "重新啟動中", ready: "已就緒", unavailable: "無法使用", off: "未啟用" };
+
+function refreshStatus() {
+  fetch("/api/status").then(r => r.json()).then(status => {
+    const badge = el("ffmpeg-status");
+    const stt = "語音辨識 " + (STT_LABELS[status.stt.status] || status.stt.status);
+    badge.title = status.stt.detail
+      ? status.stt.detail + "（如未安裝語音元件，請執行 uv sync --extra stt)"
+      : "";
+    if (status.ffmpeg.present) {
+      badge.textContent = "ffmpeg 已就緒 · " + stt;
+    } else {
+      badge.className = "warn";
+      badge.innerHTML = "找不到 ffmpeg，下載暫停 — 請執行 <code>" + status.ffmpeg.install_hint + "</code> · " + stt;
+    }
+    el("lan-banner").hidden = !(status.lan.enabled && !status.lan.password_protected);
+    if (["starting", "restarting"].includes(status.stt.status)) setTimeout(refreshStatus, 3000);
+  });
+}
+refreshStatus();
+
+async function refreshYoutubeSession() {
+  const box = el("yt-session");
+  box.innerHTML = "";
+  const session = await (await fetch("/api/youtube/session")).json();
+
+  const detail = document.createElement("span");
+  if (session.status === "waiting") {
+    detail.textContent = "已開啟 Chrome 視窗：請在其中登入 YouTube。登入完成後 Song Hub 會自動接手並關閉視窗。";
+    box.append(detail);
+    setTimeout(refreshYoutubeSession, 1500);
+    return;
+  }
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.style.marginLeft = "0.5rem";
+  if (session.status === "signed_in") {
+    detail.textContent = "✓ 已登入 YouTube";
+    button.textContent = "清除登入";
+    button.addEventListener("click", async () => {
+      await fetch("/api/youtube/session", { method: "DELETE", headers: HEADERS });
+      refreshYoutubeSession();
+    });
+  } else {
+    detail.className = session.status === "failed" ? "warn" : "";
+    detail.textContent = session.status === "failed"
+      ? session.detail
+      : "未登入 YouTube — 少數影片會要求驗證才能下載";
+    button.textContent = "登入 YouTube";
+    button.addEventListener("click", async () => {
+      await fetch("/api/youtube/signin", { method: "POST", headers: HEADERS });
+      refreshYoutubeSession();
+    });
+  }
+  box.append(detail, button);
+
+  const note = document.createElement("div");
+  note.style.marginTop = "0.25rem";
+  note.textContent = "請另外開一個專用的 Google 帳號來登入，不要使用平常的主帳號。";
+  box.append(note);
+}
+
+el("search-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const q = el("query").value.trim();
+  if (!q) return;
+  el("search-error").hidden = true;
+  el("results").innerHTML = "";
+  el("results-heading").textContent = "搜尋中…";
+  setStep(1);
+  const response = await fetch("/api/search?q=" + encodeURIComponent(q));
+  const body = await response.json();
+  if (!response.ok) {
+    el("results-heading").textContent = "搜尋沒有結果";
+    el("search-error").textContent = body.detail;
+    el("search-error").hidden = false;
+    return;
+  }
+  el("results-heading").textContent = body.results.length
+    ? `「${q}」的 ${body.results.length} 個版本`
+    : `「${q}」找不到版本`;
+  for (const result of body.results) renderResult(result);
+});
+
+function albumArt(src, durationSeconds) {
+  const art = document.createElement("div");
+  art.className = "result-art";
+  const note = document.createElement("span");
+  note.className = "art-note";
+  note.textContent = "♪";
+  art.append(note);
+  if (src) {
+    const img = document.createElement("img");
+    img.src = src;
+    img.addEventListener("error", () => img.remove());
+    art.append(img);
+  }
+  const duration = formatDuration(durationSeconds);
+  if (duration) {
+    const badge = document.createElement("span");
+    badge.className = "art-duration";
+    badge.textContent = duration;
+    art.append(badge);
+  }
+  return art;
+}
+
+function renderResult(result) {
+  const item = document.createElement("li");
+  const img = albumArt(result.thumbnail_url, result.duration_seconds);
+  const info = document.createElement("div");
+  info.className = "result-main";
+  const title = document.createElement("div");
+  title.className = "result-title";
+  title.textContent = result.title;
+  if (!result.eligible) title.innerHTML += ' <span class="badge blocked">' + result.ineligible_reason + "</span>";
+  if (result.long_video_warning) title.innerHTML += ' <span class="badge long">片長偏長，可能是演唱會或合輯</span>';
+  if (result.in_library_track_id) title.innerHTML += ' <span class="badge owned">已在曲庫</span>';
+  const meta = document.createElement("div");
+  meta.className = "muted";
+  meta.textContent = result.channel;
+  info.append(title, meta);
+  const pick = document.createElement("button");
+  if (result.in_library_track_id) {
+    pick.textContent = "已在曲庫";
+    pick.disabled = true;
+  } else if (!result.eligible) {
+    pick.textContent = "無法選擇";
+    pick.disabled = true;
+  } else {
+    pick.textContent = "選擇";
+    pick.addEventListener("click", () => {
+      for (const row of el("results").children) row.classList.remove("is-selected");
+      item.classList.add("is-selected");
+      openConfirm(result);
+    });
+  }
+  item.append(img, info, pick);
+  el("results").append(item);
+}
+
+function openConfirm(result) {
+  selected = result;
+  el("confirm-heading").textContent = result.prefill.title;
+  el("f-title").value = result.prefill.title;
+  el("f-artist").value = result.prefill.artist;
+  el("f-album").value = "";
+  const warnings = el("confirm-warnings");
+  warnings.innerHTML = "";
+  const addNotice = (text) => {
+    const notice = document.createElement("div");
+    notice.className = "notice";
+    notice.textContent = text;
+    warnings.append(notice);
+  };
+  if (result.long_video_warning) {
+    addNotice("這部影片超過 20 分鐘，可能是演唱會或合輯 — 仍可繼續。");
+  }
+  for (const similar of result.similar_in_library) {
+    addNotice("曲庫已有相近歌曲：" + similar.artist + "《" + similar.title + "》 — 不同版本可以並存。");
+  }
+  el("confirm-error").hidden = true;
+  showConfirmPanel(true);
+  el("f-title").focus();
+}
+
+el("confirm-cancel").addEventListener("click", () => { showConfirmPanel(false); selected = null; });
+
+el("confirm-download").addEventListener("click", async () => {
+  if (!selected) return;
+  const body = {
+    video_id: selected.video_id,
+    title: el("f-title").value,
+    artist: el("f-artist").value,
+    album: el("f-album").value,
+  };
+  const response = await fetch("/api/jobs", { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+  const payload = await response.json();
+  if (!response.ok) {
+    el("confirm-error").textContent = typeof payload.detail === "string" ? payload.detail : "請確認歌名與歌手均已填寫。";
+    el("confirm-error").hidden = false;
+    return;
+  }
+  showConfirmPanel(false);
+  selected = null;
+  refreshQueue();
+});
+
+const STAGE_LABELS = {
+  checking: "檢查來源", fetching: "下載中", converting: "轉檔中",
+  tagging: "寫入標籤", finishing: "完成中", lyrics: "搜尋歌詞",
+  retry_wait: "稍候自動重試", renewing_session: "更新 YouTube 登入狀態",
+};
+const STATUS_LABELS = { queued: "排隊中", running: "處理中", done: "完成", failed: "失敗", interrupted: "已中斷" };
+
+function jobLabel(job) {
+  if (job.status === "running" && job.stage) return STAGE_LABELS[job.stage] || STATUS_LABELS.running;
+  return STATUS_LABELS[job.status] || job.status;
+}
+
+async function retryJob(jobId) {
+  await fetch(`/api/jobs/${jobId}/retry`, { method: "POST", headers: HEADERS });
+  refreshQueue();
+}
+
+async function refreshQueue() {
+  const response = await fetch("/api/jobs");
+  const body = await response.json();
+  const queue = el("queue");
+  queue.innerHTML = "";
+  const active = body.jobs.filter(job => ["queued", "running"].includes(job.status)).length;
+  el("queue-count").textContent = active
+    ? `${active} 首歌正在處理`
+    : (body.jobs.length ? `${body.jobs.length} 項工作已完成或停下` : "目前沒有下載工作");
+  if (!body.jobs.length) {
+    queue.innerHTML = '<li class="muted">目前沒有下載工作。</li>';
+    return;
+  }
+  for (const job of body.jobs) {
+    const item = document.createElement("li");
+    item.dataset.jobId = job.id;
+    const line = document.createElement("div");
+    line.textContent = `${job.artist} — ${job.title}（${jobLabel(job)}）`;
+    if (job.status === "done") line.textContent = `${job.artist} — ${job.title}（完成 ✓）`;
+    item.append(line);
+    if (job.status === "failed" && job.detail) {
+      const detail = document.createElement("div");
+      detail.className = "error";
+      detail.textContent = job.detail;
+      item.append(detail);
+    }
+    const retryable = job.status === "interrupted" || (job.status === "failed" && job.category === "transient");
+    if (retryable) {
+      const retry = document.createElement("button");
+      retry.className = "secondary";
+      retry.textContent = "重試";
+      retry.addEventListener("click", () => retryJob(job.id));
+      item.append(retry);
+    }
+    if (job.error_output) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "詳細資料";
+      const pre = document.createElement("pre");
+      pre.textContent = job.error_output;
+      details.append(summary, pre);
+      item.append(details);
+    }
+    queue.append(item);
+  }
+}
+
+const LYRICS_LABELS = { verified: "歌詞已確認", needs_review: "歌詞待確認", missing: "未有歌詞" };
+
+async function refreshLibrary() {
+  const body = await (await fetch("/api/tracks")).json();
+  const list = el("library");
+  list.innerHTML = "";
+  if (!body.tracks.length) {
+    list.innerHTML = '<li class="muted">曲庫還是空的 — 先找一首歌吧。</li>';
+    return;
+  }
+  for (const track of body.tracks) list.append(renderTrack(track));
+}
+
+function renderTrack(track) {
+  const item = document.createElement("li");
+  const img = albumArt(`/api/tracks/${track.id}/art`, null);
+  const info = document.createElement("div");
+  info.className = "result-main";
+  const title = document.createElement("div");
+  title.className = "result-title";
+  title.textContent = `${track.artist} — ${track.title}`;
+  const badge = document.createElement("span");
+  badge.className = "badge " + (track.lyrics_status === "verified" ? "owned" : "long");
+  badge.textContent = LYRICS_LABELS[track.lyrics_status] || track.lyrics_status;
+  badge.style.cursor = "pointer";
+  badge.title = "查看歌詞";
+  badge.addEventListener("click", () => openLyricsView(track));
+  title.append(" ", badge);
+  const meta = document.createElement("div");
+  meta.className = "muted";
+  meta.textContent = track.album || "";
+  info.append(title, meta);
+  const editButton = document.createElement("button");
+  editButton.className = "secondary";
+  editButton.textContent = "編輯";
+  editButton.addEventListener("click", () => openTrackEditor(item, track));
+  item.append(img, info, editButton);
+  return item;
+}
+
+function openLyricsView(track) {
+  setStep(2);
+  el("main-view").hidden = true;
+  el("lyrics-view").hidden = false;
+  el("lyrics-error").hidden = true;
+  window.scrollTo(0, 0);
+  loadLyricsView(track);
+}
+
+function closeLyricsView() {
+  el("lyrics-view").hidden = true;
+  el("main-view").hidden = false;
+  setStep(1);
+  refreshLibrary();
+}
+
+async function loadLyricsView(track) {
+  const payload = await (await fetch(`/api/tracks/${track.id}/lyrics`)).json();
+  renderLyricsView(track, payload);
+}
+
+async function postLyrics(trackId, path, body) {
+  const response = await fetch(`/api/tracks/${trackId}/lyrics/${path}`, {
+    method: "POST", headers: HEADERS, body: body ? JSON.stringify(body) : "{}",
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "操作失敗");
+  return payload;
+}
+
+const PLAY_PATH = '<path d="m8 5 11 7-11 7V5Z"/>';
+const PAUSE_PATH = '<path d="M9 5v14M15 5v14"/>';
+const SOURCE_LABELS = { captions: "影片字幕", lrclib_get: "歌詞資料庫", lrclib_search: "歌詞資料庫（搜尋）", manual: "手動貼上" };
+
+function iconSvg(paths) {
+  const span = document.createElement("span");
+  span.className = "icon";
+  span.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+  return span;
+}
+
+function clock(seconds) {
+  if (seconds == null || !isFinite(seconds)) return "0:00";
+  const safe = Math.max(0, seconds);
+  return `${Math.floor(safe / 60)}:${String(Math.floor(safe % 60)).padStart(2, "0")}`;
+}
+
+// deterministic from the track id, so re-rendering never reshuffles the bars
+function waveformHeights(seed, count) {
+  const heights = [];
+  let state = (seed + 1) * 9301 + 49297;
+  for (let i = 0; i < count; i += 1) {
+    state = (state * 9301 + 49297) % 233280;
+    heights.push(26 + (state / 233280) * 74);
+  }
+  return heights;
+}
+
+function renderLyricsView(track, payload, index = null) {
+  const synced = payload.candidates.filter(c => c.synchronized);
+  const current = index ?? Math.max(0, synced.findIndex(c => c.verdict !== "rejected"));
+  const candidate = synced[current];
+  const errorBox = el("lyrics-error");
+  errorBox.hidden = true;
+  let offset = candidate?.applied_offset ?? 0;
+
+  const act = (path, body) => postLyrics(track.id, path, body)
+    .then(closeLyricsView)
+    .catch(error => { errorBox.textContent = error.message; errorBox.hidden = false; });
+
+  const reason = el("lyrics-reason");
+  reason.hidden = !candidate?.reason;
+  if (candidate?.reason) {
+    el("lyrics-reason-title").textContent =
+      payload.lyrics_status === "verified" ? "已自動確認，可以再聽一次" : "需要你聽一聽";
+    el("lyrics-reason-detail").textContent = candidate.reason;
+  }
+
+  /* player card */
+  const player = el("lyrics-player");
+  player.innerHTML = "";
+  const art = document.createElement("div");
+  art.className = "album-art";
+  const initial = document.createElement("span");
+  initial.textContent = (track.title || "♪").trim().charAt(0);
+  const cover = document.createElement("img");
+  cover.src = `/api/tracks/${track.id}/art`;
+  cover.addEventListener("error", () => cover.remove());
+  // the initial is the fallback, not an overlay on real cover art
+  cover.addEventListener("load", () => initial.remove());
+  const durationTag = document.createElement("em");
+  art.append(initial, cover, durationTag);
+
+  const meta = document.createElement("div");
+  meta.className = "track-meta";
+  const pill = document.createElement("span");
+  pill.className = "source-pill";
+  pill.textContent = candidate ? (SOURCE_LABELS[candidate.source_type] || candidate.source_type) : "沒有候選歌詞";
+  const heading = document.createElement("h2");
+  heading.textContent = track.title;
+  const artist = document.createElement("p");
+  artist.textContent = track.artist + (track.album ? ` · ${track.album}` : "");
+  const facts = document.createElement("dl");
+  for (const [label, value] of [
+    ["歌詞行數", candidate ? `${candidate.lines.length} 行` : "—"],
+    ["狀態", LYRICS_LABELS[payload.lyrics_status] || payload.lyrics_status],
+    ...(candidate?.converted ? [["文字", "已轉換為繁體"]] : []),
+  ]) {
+    const row = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    row.append(dt, dd);
+    facts.append(row);
+  }
+  meta.append(pill, heading, artist, facts);
+
+  const audio = document.createElement("audio");
+  audio.src = `/api/tracks/${track.id}/audio`;
+  audio.preload = "metadata";
+
+  const wave = document.createElement("div");
+  wave.className = "waveform";
+  const bars = document.createElement("span");
+  const barNodes = waveformHeights(track.id, 68).map(height => {
+    const bar = document.createElement("i");
+    bar.style.height = `${height}%`;
+    bars.append(bar);
+    return bar;
+  });
+  wave.append(bars);
+
+  const controls = document.createElement("div");
+  controls.className = "player-controls";
+  const play = document.createElement("button");
+  play.className = "play-button";
+  play.type = "button";
+  play.title = "播放／暫停";
+  play.append(iconSvg(PLAY_PATH));
+  play.addEventListener("click", () => { if (audio.paused) audio.play(); else audio.pause(); });
+  const setIcon = paths => { play.replaceChildren(iconSvg(paths)); };
+  audio.addEventListener("play", () => setIcon(PAUSE_PATH));
+  audio.addEventListener("pause", () => setIcon(PLAY_PATH));
+  const elapsed = document.createElement("span");
+  elapsed.textContent = "0:00";
+  const slider = document.createElement("input");
+  slider.className = "time-slider";
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "1000";
+  slider.value = "0";
+  slider.setAttribute("aria-label", "播放位置");
+  const total = document.createElement("span");
+  total.textContent = "0:00";
+  slider.addEventListener("input", () => {
+    if (audio.duration) audio.currentTime = (Number(slider.value) / 1000) * audio.duration;
+  });
+  audio.addEventListener("loadedmetadata", () => {
+    total.textContent = clock(audio.duration);
+    durationTag.textContent = clock(audio.duration);
+  });
+  controls.append(play, elapsed, slider, total);
+  player.append(art, meta, wave, controls, audio);
+
+  /* lyrics card */
+  const card = el("lyrics-card");
+  card.innerHTML = "";
+  const cardHead = document.createElement("div");
+  cardHead.className = "lyrics-card-heading";
+  const cardText = document.createElement("span");
+  const cardTitle = document.createElement("strong");
+  cardTitle.textContent = "同步預覽";
+  const cardSub = document.createElement("small");
+  cardSub.textContent = candidate
+    ? `${candidate.lines.length} 行歌詞` + (synced.length > 1 ? `　·　第 ${current + 1} / ${synced.length} 份候選` : "")
+    : "沒有可用的同步歌詞候選";
+  cardText.append(cardTitle, cardSub);
+  const statusPill = document.createElement("em");
+  statusPill.className = payload.lyrics_status;
+  statusPill.textContent = LYRICS_LABELS[payload.lyrics_status] || payload.lyrics_status;
+  cardHead.append(cardText, statusPill);
+
+  const lyricsWindow = document.createElement("div");
+  lyricsWindow.className = "lyrics-window";
+  const lineNodes = [];
+  if (candidate) {
+    for (const line of candidate.lines) {
+      const row = document.createElement("button");
+      row.type = "button";
+      const stamp = document.createElement("time");
+      const text = document.createElement("span");
+      text.textContent = line.text;
+      row.append(stamp, text);
+      row.addEventListener("click", () => {
+        audio.currentTime = Math.max(0, line.time + offset);
+        audio.play();
+      });
+      lyricsWindow.append(row);
+      lineNodes.push({ row, stamp, time: line.time });
+    }
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.style.textAlign = "center";
+    empty.textContent = "沒有可用的同步歌詞候選 — 可以在下面貼上你自己找到的歌詞。";
+    lyricsWindow.append(empty);
+  }
+  card.append(cardHead, lyricsWindow);
+
+  const stampAll = () => { for (const node of lineNodes) node.stamp.textContent = clock(node.time + offset); };
+
+  if (candidate) {
+    const offsetBox = document.createElement("div");
+    offsetBox.className = "offset-controls";
+    const offsetHead = document.createElement("div");
+    offsetHead.className = "offset-heading";
+    const offsetLabel = document.createElement("strong");
+    offsetLabel.textContent = "整體時間微調";
+    const readout = document.createElement("output");
+    offsetHead.append(offsetLabel, readout);
+    const explain = document.createElement("p");
+    explain.textContent = "歌詞太早出現就往後調，太慢就往前調 — 整首歌一起移動。";
+    const chips = document.createElement("div");
+    chips.className = "offset-buttons";
+    const showOffset = () => {
+      readout.textContent = `${offset >= 0 ? "+" : ""}${offset.toFixed(1)} 秒`;
+      stampAll();
+    };
+    const addChip = (label, apply, cls) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.textContent = label;
+      if (cls) chip.className = cls;
+      chip.addEventListener("click", () => { offset = apply(offset); showOffset(); });
+      chips.append(chip);
+    };
+    addChip("−1 秒", v => v - 1);
+    addChip("−0.5 秒", v => v - 0.5);
+    if (candidate.applied_offset != null && candidate.verdict !== "verified") {
+      addChip(`建議 ${candidate.applied_offset >= 0 ? "+" : ""}${candidate.applied_offset.toFixed(1)} 秒`,
+              () => candidate.applied_offset, "recommended");
+    } else {
+      addChip("歸零", () => 0);
+    }
+    addChip("+0.5 秒", v => v + 0.5);
+    addChip("+1 秒", v => v + 1);
+    showOffset();
+    offsetBox.append(offsetHead, explain, chips);
+    card.append(offsetBox);
+  }
+
+  if (candidate?.converted) {
+    const original = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "查看原文（簡體）";
+    summary.style.cssText = "cursor:pointer;color:var(--muted);font-size:11px;padding-top:12px";
+    const pre = document.createElement("pre");
+    pre.className = "muted";
+    pre.style.cssText = "white-space:pre-wrap;font-size:11px";
+    pre.textContent = candidate.original_text;
+    original.append(summary, pre);
+    card.append(original);
+  }
+
+  audio.addEventListener("timeupdate", () => {
+    elapsed.textContent = clock(audio.currentTime);
+    if (audio.duration) slider.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+    const played = audio.duration ? audio.currentTime / audio.duration : 0;
+    barNodes.forEach((bar, i) => bar.classList.toggle("is-past", (i + 1) / barNodes.length <= played));
+    let active = null;
+    for (const node of lineNodes) {
+      node.row.classList.remove("is-active", "is-past");
+      if (node.time + offset <= audio.currentTime) active = node;
+    }
+    for (const node of lineNodes) {
+      if (node === active) break;
+      node.row.classList.add("is-past");
+    }
+    if (active) {
+      active.row.classList.add("is-active");
+      active.row.scrollIntoView({ block: "nearest" });
+    }
+  });
+
+  el("lyrics-manual").open = !candidate;
+  el("manual-text").value = "";
+  el("manual-apply").onclick = () => act("manual", { text: el("manual-text").value });
+
+  const actions = el("lyrics-actions");
+  actions.innerHTML = "";
+  const addAction = (label, cls, handler) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = cls;
+    button.textContent = label;
+    button.addEventListener("click", handler);
+    actions.append(button);
+  };
+  addAction("返回曲庫", "secondary-action", closeLyricsView);
+  if (synced.length > 1) {
+    addAction(`換另一份候選（${current + 1}/${synced.length}）`, "secondary-action",
+              () => renderLyricsView(track, payload, (current + 1) % synced.length));
+  }
+  addAction("保留 MP3，不要歌詞", "secondary-action", () => act("keep-without"));
+  addAction("標記為沒有歌詞", "secondary-action", () => act("mark-missing"));
+  if (candidate) {
+    addAction("歌詞時間正確", "approve-action",
+              () => act("confirm", { candidate_id: candidate.id, offset }));
+  }
+}
+
+function openTrackEditor(item, track) {
+  const form = document.createElement("div");
+  form.className = "result-main";
+  const fields = {};
+  for (const [key, label] of [["title", "歌名"], ["artist", "歌手"], ["album", "專輯"]]) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = track[key] || "";
+    input.placeholder = label;
+    input.style.margin = "0.15rem 0";
+    fields[key] = input;
+    form.append(input);
+  }
+  const save = document.createElement("button");
+  save.textContent = "儲存";
+  const cancel = document.createElement("button");
+  cancel.className = "secondary";
+  cancel.textContent = "取消";
+  const error = document.createElement("div");
+  error.className = "error";
+  form.append(save, " ", cancel, error);
+  save.addEventListener("click", async () => {
+    const response = await fetch(`/api/tracks/${track.id}`, {
+      method: "PATCH", headers: HEADERS,
+      body: JSON.stringify({ title: fields.title.value, artist: fields.artist.value, album: fields.album.value }),
+    });
+    const payload = await response.json();
+    if (!response.ok) {
+      error.textContent = typeof payload.detail === "string" ? payload.detail : "請確認歌名與歌手均已填寫。";
+      return;
+    }
+    refreshLibrary();
+  });
+  cancel.addEventListener("click", () => refreshLibrary());
+  item.replaceChildren(form);
+}
+
+el("rescan").addEventListener("click", async () => {
+  const response = await fetch("/api/library/rescan", { method: "POST", headers: HEADERS });
+  const report = await response.json();
+  const note = el("rescan-report");
+  const parts = [];
+  if (report.removed.length) parts.push("已移除失效項目：" + report.removed.map(t => `${t.artist} — ${t.title}`).join("、"));
+  if (report.unknown_files.length) parts.push("發現未登錄的檔案：" + report.unknown_files.join("、"));
+  note.textContent = parts.length ? parts.join("；") : "曲庫與檔案一致，沒有需要處理的項目。";
+  note.hidden = false;
+  refreshLibrary();
+});
+
+const EXPORT_STATUS_LABELS = {
+  exported: "已匯出", already: "已在隨身碟", replaced: "已覆蓋",
+  skipped: "已略過", failed: "失敗", not_attempted: "未執行",
+};
+const VOLUME_STATUS_LABELS = {
+  ready: "可以使用",
+  warn_exfat: "exFAT — 請先確認車機支援",
+  unsupported: "格式不支援 — 請用系統的磁碟工具格式化為 FAT32（Song Hub 不會代為格式化）",
+};
+
+async function refreshExportTracks() {
+  const tracks = (await (await fetch("/api/tracks")).json()).tracks;
+  const box = el("export-tracks");
+  if (!tracks.length) { box.textContent = "曲庫還沒有歌曲。"; return; }
+  box.innerHTML = "";
+  box.className = "";
+  for (const track of tracks) {
+    const label = document.createElement("label");
+    label.style.display = "block";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = true;
+    check.value = track.id;
+    check.className = "export-pick";
+    label.append(check, ` ${track.artist} — ${track.title}` +
+      (track.lyrics_status === "verified" ? "（含歌詞）" : "（純音樂）"));
+    box.append(label);
+  }
+}
+
+async function refreshExportVolumes() {
+  const payload = await (await fetch("/api/export/volumes")).json();
+  const box = el("export-volumes");
+  box.innerHTML = "";
+  box.className = "";
+  if (!payload.volumes.length) {
+    box.textContent = "沒有偵測到隨身碟。插入後按「重新整理隨身碟」。";
+    box.className = "muted";
+    return;
+  }
+  for (const volume of payload.volumes) {
+    const label = document.createElement("label");
+    label.style.display = "block";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "export-volume";
+    radio.value = volume.id;
+    if (volume.name === payload.last_used || payload.volumes.length === 1) radio.checked = true;
+    const free = (volume.free_bytes / 1e9).toFixed(1);
+    label.append(radio, ` ${volume.name}（${volume.filesystem}，剩 ${free} GB） — ${VOLUME_STATUS_LABELS[volume.status]}`);
+    box.append(label);
+  }
+}
+
+function exportSelection() {
+  const ids = [...document.querySelectorAll(".export-pick:checked")].map(c => Number(c.value));
+  const volume = document.querySelector('input[name="export-volume"]:checked');
+  return { ids, volumeId: volume ? volume.value : null };
+}
+
+async function exportPost(path, body) {
+  const response = await fetch(`/api/export/${path}`, { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "匯出失敗");
+  return payload;
+}
+
+el("export-refresh").addEventListener("click", refreshExportVolumes);
+
+el("export-check").addEventListener("click", async () => {
+  const errorBox = el("export-error");
+  errorBox.hidden = true;
+  el("export-result").innerHTML = "";
+  const { ids, volumeId } = exportSelection();
+  if (!ids.length || !volumeId) {
+    errorBox.textContent = "請先選擇歌曲與隨身碟。";
+    errorBox.hidden = false;
+    return;
+  }
+  try {
+    const plan = await exportPost("plan", { volume_id: volumeId, track_ids: ids });
+    renderExportPlan(plan, volumeId, ids);
+  } catch (error) {
+    errorBox.textContent = error.message;
+    errorBox.hidden = false;
+  }
+});
+
+function renderExportPlan(plan, volumeId, ids) {
+  setStep(3);
+  const box = el("export-plan");
+  box.innerHTML = "";
+  const decisions = {};
+  const conflicts = plan.items.filter(item => item.action === "conflict");
+  for (const conflict of conflicts) {
+    const row = document.createElement("div");
+    row.className = "notice";
+    row.textContent = `隨身碟上已有不同版本的「${conflict.artist} — ${conflict.title}」： `;
+    for (const [value, label] of [["replace", "覆蓋"], ["skip", "略過"]]) {
+      const choice = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = `conflict-${conflict.track_id}`;
+      radio.value = value;
+      if (value === "skip") radio.checked = true;
+      radio.addEventListener("change", () => { decisions[conflict.track_id] = radio.value; });
+      choice.append(radio, label);
+      row.append(choice, " ");
+    }
+    decisions[conflict.track_id] = "skip";
+    box.append(row);
+  }
+  if (plan.possibly_stale.length) {
+    const stale = document.createElement("div");
+    stale.className = "notice";
+    stale.textContent = "隨身碟上可能是改名前留下的檔案（不會被更動）：" + plan.possibly_stale.join("、");
+    box.append(stale);
+  }
+  const start = document.createElement("button");
+  start.textContent = "開始匯出";
+  start.addEventListener("click", async () => {
+    box.innerHTML = "";
+    try {
+      await exportPost("run", { volume_id: volumeId, track_ids: ids, decisions });
+      el("export-progress").hidden = false;
+      el("export-progress").textContent = "匯出中…";
+      pollExport(volumeId);
+    } catch (error) {
+      el("export-error").textContent = error.message;
+      el("export-error").hidden = false;
+    }
+  });
+  box.append(start);
+}
+
+async function pollExport(volumeId) {
+  const snapshot = await (await fetch("/api/export/status")).json();
+  if (snapshot.running) { setTimeout(() => pollExport(volumeId), 400); return; }
+  el("export-progress").hidden = true;
+  renderExportResult(snapshot, volumeId);
+}
+
+function renderExportResult(snapshot, volumeId) {
+  const box = el("export-result");
+  box.innerHTML = "";
+  const list = document.createElement("ul");
+  list.className = "muted";
+  for (const item of snapshot.items) {
+    const row = document.createElement("li");
+    row.textContent = `${item.artist} — ${item.title}：${EXPORT_STATUS_LABELS[item.status] || item.status}` +
+      (item.lyricless && ["exported", "replaced"].includes(item.status) ? "（未有歌詞，只有音樂）" : "") +
+      (item.detail ? ` — ${item.detail}` : "");
+    list.append(row);
+  }
+  box.append(list);
+  if (snapshot.possibly_stale.length) {
+    const stale = document.createElement("div");
+    stale.className = "notice";
+    stale.textContent = "隨身碟上可能是改名前留下的檔案（未被更動，可自行刪除）：" + snapshot.possibly_stale.join("、");
+    box.append(stale);
+  }
+  if (snapshot.error) {
+    const error = document.createElement("div");
+    error.className = "error";
+    error.textContent = snapshot.error;
+    box.append(error);
+  }
+  const eject = document.createElement("button");
+  eject.textContent = "退出隨身碟";
+  const verdict = document.createElement("span");
+  verdict.style.marginLeft = "0.6rem";
+  eject.addEventListener("click", async () => {
+    const result = await exportPost("eject", { volume_id: volumeId });
+    if (result.ejected) {
+      verdict.textContent = "可以安全拔出 ✓";
+      verdict.className = "";
+      refreshExportVolumes();
+    } else {
+      verdict.textContent = "尚未退出。請使用系統的退出／安全移除功能，確認後再拔出。";
+      verdict.className = "warn";
+    }
+  });
+  box.append(eject, verdict);
+}
+
+refreshExportTracks();
+refreshExportVolumes();
+
+const events = new EventSource("/api/events");
+events.onmessage = (message) => {
+  const event = JSON.parse(message.data);
+  if (event.type === "export") {
+    if (!event.finished && event.total) {
+      el("export-progress").hidden = false;
+      el("export-progress").textContent = `匯出中：第 ${event.index} / ${event.total} 首（${event.stage === "verifying" ? "校驗中" : event.stage === "copying" ? "複製中" : "…"}）`;
+    }
+    return;
+  }
+  if (event.type !== "job") return;
+  if (event.status === "done") { refreshLibrary(); refreshExportTracks(); }
+  // a renewal may have just concluded the session needs the operator's attention
+  if (event.status === "failed" || event.stage === "renewing_session") refreshYoutubeSession();
+  if (event.status === "running" && event.progress != null) {
+    const item = document.querySelector(`[data-job-id="${event.id}"] div`);
+    if (item) {
+      const speed = event.speed ? `，${(event.speed / 1048576).toFixed(1)} MB/s` : "";
+      item.textContent = item.textContent.replace(/（.*）$/, `（${STAGE_LABELS[event.stage] || "處理中"} ${Math.round(event.progress)}%${speed}）`);
+      return;
+    }
+  }
+  refreshQueue();
+};
+
+refreshQueue();
+refreshLibrary();
+refreshYoutubeSession();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.pytest_cache/
+library/
+*.db
+.claude/
+
+# YouTube Session artifacts — a live Google credential and the profile that can
+# renew it. Normally under the data dir (~/SongHub), but never commit either.
+cookies.txt
+youtube-profile/
+staging/

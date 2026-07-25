@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song Hub — 登入</title>
+<style>
+  body { font-family: system-ui, -apple-system, "PingFang TC", sans-serif; background: #faf7f2; color: #1c1a17;
+         display: grid; place-items: center; min-height: 100vh; margin: 0; }
+  .card { background: #fff; border: 1px solid #e8e2d8; border-radius: 12px; padding: 2rem; width: min(20rem, 90vw); }
+  h1 { font-size: 1.2rem; margin: 0 0 1rem; }
+  input, button { font: inherit; width: 100%; box-sizing: border-box; }
+  input { padding: 0.6rem 0.75rem; border: 1px solid #d8d0c2; border-radius: 8px; margin-bottom: 0.8rem; }
+  button { padding: 0.6rem; border: none; border-radius: 8px; background: #1c1a17; color: #fff; cursor: pointer; }
+  .error { color: #a33; margin-top: 0.6rem; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Song Hub</h1>
+  <input type="password" id="password" placeholder="輸入這次啟動設定的密碼" autofocus>
+  <button id="go">登入</button>
+  <div class="error" id="error"></div>
+</div>
+<script>
+async function login() {
+  try {
+    const response = await fetch("/api/login", {
+      method: "POST",
+      headers: { "X-SongHub": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ password: document.getElementById("password").value }),
+    });
+    if (response.ok) { location.href = "/"; return; }
+    const payload = await response.json();
+    document.getElementById("error").textContent =
+      typeof payload.detail === "string" ? payload.detail : "登入失敗。";
+  } catch {
+    document.getElementById("error").textContent = "連線失敗，請確認仍在同一個 Wi-Fi。";
+  }
+}
+document.getElementById("go").addEventListener("click", login);
+document.getElementById("password").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") login();
+});
+</script>
+</body>
+</html>
