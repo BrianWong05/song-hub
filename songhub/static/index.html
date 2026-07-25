@@ -5,109 +5,267 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Song Hub — 廣東歌收藏工具</title>
 <style>
+  /* Design language ported from the core-flow prototype, variant A. */
+  :root {
+    --ink: #191b1d;
+    --muted: #6d706f;
+    --line: #deddd8;
+    --paper: #fffefa;
+    --coral: #ef5b42;
+    --coral-dark: #c83d29;
+    --mint: #2cc8a0;
+    --amber: #fff2df;
+    --amber-ink: #683b14;
+    --shell: min(1240px, calc(100% - 48px));
+  }
   * { box-sizing: border-box; }
-  body { font-family: system-ui, -apple-system, "PingFang TC", sans-serif; margin: 0; background: #faf7f2; color: #1c1a17; }
-  header { padding: 1.25rem 2rem; border-bottom: 1px solid #e8e2d8; display: flex; justify-content: space-between; align-items: center; }
-  h1 { margin: 0; font-size: 1.3rem; }
-  h1 small { display: block; font-size: 0.8rem; font-weight: normal; color: #6b645a; margin-top: 0.2rem; }
-  main { padding: 1.5rem 2rem; max-width: 60rem; margin: 0 auto; }
-  section { margin-bottom: 1.5rem; }
-  h2 { font-size: 1rem; margin: 0 0 0.6rem; }
-  .card { border: 1px solid #e8e2d8; border-radius: 10px; background: #fff; padding: 1rem 1.25rem; }
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
+    background: radial-gradient(circle at 78% 7%, rgba(252, 192, 143, 0.24), transparent 26%), #f8f6f1;
+    color: var(--ink);
+    font-synthesis: none;
+    overflow-x: hidden;
+  }
+  svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .icon { display: inline-flex; width: 19px; height: 19px; flex: 0 0 auto; }
+  input, button, textarea, select { font: inherit; }
+
+  /* header */
+  .a-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; width: var(--shell); margin: 0 auto; padding: 22px 0; }
+  .brand { display: inline-flex; align-items: center; gap: 11px; color: inherit; text-decoration: none; }
+  .brand-mark { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 13px; background: var(--ink); color: #fff; }
+  .brand-mark .icon { width: 21px; height: 21px; }
+  .brand > span:last-child { display: grid; gap: 1px; }
+  .brand strong { font-size: 16px; letter-spacing: -0.02em; }
+  .brand small { color: var(--muted); font-size: 10px; letter-spacing: 0.08em; }
+  .a-stepper { display: flex; align-items: center; gap: 12px; }
+  .a-stepper span { display: flex; align-items: center; gap: 6px; color: #9a9b99; font-size: 11px; font-weight: 700; }
+  .a-stepper b { display: grid; width: 22px; height: 22px; place-items: center; border: 1px solid #cbc9c4; border-radius: 999px; font-size: 10px; }
+  .a-stepper .is-active { color: var(--ink); }
+  .a-stepper .is-active b { border-color: var(--coral); background: var(--coral); color: #fff; }
+  .a-stepper i { width: 30px; height: 1px; background: #d8d6d0; }
+  #ffmpeg-status { justify-self: end; color: var(--muted); font-size: 11px; text-align: right; }
+
+  /* hero + search */
+  .a-hero { display: flex; align-items: end; justify-content: space-between; gap: 36px; width: var(--shell); margin: 44px auto 28px; }
+  .eyebrow { color: var(--coral); font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+  .a-hero h1 { max-width: 590px; margin: 8px 0; font-family: Georgia, "Noto Serif TC", serif; font-size: clamp(30px, 4vw, 52px); font-weight: 500; letter-spacing: -0.045em; line-height: 1.08; }
+  .a-hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .hero-search { width: min(620px, 100%); }
+  .search-box { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); padding: 7px 7px 7px 16px; box-shadow: 0 15px 40px rgba(36, 32, 25, 0.08); }
+  .search-box > .icon { color: #8b8d8c; }
+  .search-box input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); }
+  .search-box button { border: 0; border-radius: 10px; background: var(--ink); padding: 11px 22px; color: #fff; cursor: pointer; font-weight: 700; }
+
+  /* layout */
+  .a-content { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 26px; width: var(--shell); margin: 0 auto; align-items: start; }
+  .a-results { border: 1px solid #e0ded8; border-radius: 18px; background: rgba(255, 254, 250, 0.82); padding: 24px; }
+  .panel { width: var(--shell); margin: 26px auto 0; border: 1px solid #e0ded8; border-radius: 18px; background: rgba(255, 254, 250, 0.82); padding: 24px; }
+  .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .section-heading h2 { margin: 5px 0 0; font-size: 19px; letter-spacing: -0.02em; }
+  .hint { color: #898a88; font-size: 10px; }
+
+  /* buttons */
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 10px; background: var(--coral); padding: 11px 16px; color: #fff; cursor: pointer; font-weight: 750; box-shadow: 0 8px 18px rgba(239, 91, 66, 0.18); }
+  button:hover { background: var(--coral-dark); }
+  button.secondary { border: 1px solid var(--line); background: transparent; color: var(--muted); font-weight: 600; box-shadow: none; padding: 9px 13px; font-size: 12px; }
+  button.secondary:hover { border-color: #aaa; background: transparent; color: var(--ink); }
+  button:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+  button:disabled:hover { background: var(--coral); }
+  .full { width: 100%; }
+
+  /* result + track rows */
+  ul.results { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+  ul.results li { display: flex; align-items: center; gap: 16px; border: 1px solid transparent; border-radius: 14px; padding: 9px; }
+  ul.results li:hover { background: #f6f3ec; }
+  ul.results li.is-selected { border-color: #f0b1a4; background: #fff6f3; box-shadow: 0 6px 22px rgba(125, 64, 49, 0.07); }
+  .result-art { position: relative; display: grid; width: 118px; height: 72px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: 11px; color: #fff; background: linear-gradient(135deg, #182a4d 0%, #dc5e4a 62%, #ffc26f 100%); }
+  .result-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .art-note { position: absolute; font-family: Georgia, serif; font-size: 30px; opacity: 0.8; transform: rotate(-8deg); }
+  .art-duration { position: absolute; right: 6px; bottom: 6px; z-index: 2; border-radius: 5px; background: rgba(0, 0, 0, 0.66); padding: 3px 5px; font-size: 9px; font-weight: 750; }
+  .result-main { display: grid; min-width: 0; flex: 1; gap: 4px; }
+  .result-title { font-size: 16px; font-weight: 700; }
+  .muted { color: var(--muted); font-size: 11px; }
   .warn { color: #9a4b00; }
-  .error { color: #a33; }
-  .muted { color: #6b645a; font-size: 0.85rem; }
+  .error { color: #a33; font-size: 12px; }
   code { background: #f3efe8; padding: 0.15rem 0.4rem; border-radius: 4px; }
-  form.search { display: flex; gap: 0.5rem; }
-  input, button { font: inherit; }
-  input[type=text] { flex: 1; padding: 0.55rem 0.75rem; border: 1px solid #d8d0c2; border-radius: 8px; background: #fff; }
-  button { padding: 0.55rem 1rem; border: none; border-radius: 8px; background: #1c1a17; color: #fff; cursor: pointer; }
-  button.secondary { background: #eee7db; color: #1c1a17; }
-  button:disabled { opacity: 0.45; cursor: default; }
-  ul.results { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
-  ul.results li { display: flex; gap: 0.9rem; align-items: center; border: 1px solid #e8e2d8; border-radius: 10px; background: #fff; padding: 0.6rem 0.9rem; }
-  ul.results img { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; background: #eee; }
-  .result-main { flex: 1; min-width: 0; }
-  .result-title { font-weight: 600; }
-  .badge { display: inline-block; font-size: 0.75rem; border-radius: 999px; padding: 0.1rem 0.6rem; margin-left: 0.4rem; }
+
+  .badge { display: inline-flex; width: max-content; border-radius: 999px; background: #fff0ec; padding: 4px 9px; color: var(--coral-dark); font-size: 11px; font-weight: 800; margin-left: 6px; vertical-align: middle; }
   .badge.blocked { background: #f6e3e0; color: #a33; }
-  .badge.long { background: #fbeed8; color: #9a4b00; }
-  .badge.owned { background: #e2efe2; color: #2c6e2c; }
-  #confirm-panel label { display: block; margin: 0.6rem 0 0.2rem; font-size: 0.9rem; }
-  #confirm-panel input { width: 100%; padding: 0.5rem 0.7rem; border: 1px solid #d8d0c2; border-radius: 8px; }
-  .actions { margin-top: 1rem; display: flex; gap: 0.6rem; }
-  #queue li { padding: 0.4rem 0; border-bottom: 1px dashed #e8e2d8; }
-  #queue pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; background: #f3efe8; padding: 0.5rem; border-radius: 6px; font-size: 0.75rem; }
-  .lyrics-preview { font-size: 0.9rem; }
-  .lyrics-preview audio { width: 100%; margin: 0.5rem 0; }
-  .sync-lines { max-height: 14rem; overflow: auto; border: 1px solid #e8e2d8; border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
-  .sync-lines div { padding: 0.15rem 0; color: #6b645a; }
-  .sync-lines div.current { color: #1c1a17; font-weight: 700; }
-  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
-  .chips button { padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+  .badge.long { background: var(--amber); color: #9a4b00; }
+  .badge.owned { background: #e2f4ec; color: #17795c; }
+
+  /* selected-version panel */
+  .a-decision { position: relative; border-radius: 18px; background: #202526; padding: 18px; color: #fff; box-shadow: 0 20px 50px rgba(16, 20, 21, 0.18); }
+  .a-decision > .eyebrow { display: block; margin: 3px 0 12px; color: #f5aa97; }
+  .a-decision h2 { margin: 11px 0 3px; font-family: Georgia, "Noto Serif TC", serif; font-size: 22px; font-weight: 500; }
+  .a-decision label { display: block; margin: 12px 0 4px; color: rgba(255, 255, 255, 0.5); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+  .a-decision input[type=text] { width: 100%; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 9px; background: rgba(255, 255, 255, 0.06); padding: 9px 11px; color: #fff; font-size: 13px; }
+  .a-decision input[type=text]:focus { outline: 0; border-color: var(--coral); }
+  .a-decision .microcopy { margin: 10px 0 0; color: rgba(255, 255, 255, 0.42); font-size: 9px; text-align: center; }
+  .a-decision .actions { display: grid; gap: 8px; margin-top: 16px; }
+  .a-decision button.secondary { border-color: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.7); }
+  .a-decision button.secondary:hover { border-color: rgba(255, 255, 255, 0.45); color: #fff; }
+  .a-decision .notice { background: rgba(255, 255, 255, 0.07); border: 0; color: #ffd9ad; }
+  .decision-empty { padding: 26px 8px 30px; color: rgba(255, 255, 255, 0.44); font-size: 11px; text-align: center; line-height: 1.7; }
+  .decision-empty .icon { display: block; width: 26px; height: 26px; margin: 0 auto 10px; color: rgba(255, 255, 255, 0.3); }
+
+  /* queue bar */
+  .a-now { display: grid; grid-template-columns: 205px minmax(0, 1fr); align-items: start; gap: 18px; width: var(--shell); margin: 22px auto 0; border-top: 1px solid #dedbd4; padding: 18px 0; }
+  .now-title { display: flex; align-items: center; gap: 10px; }
+  .now-title > span { display: grid; width: 35px; height: 35px; place-items: center; border-radius: 10px; background: #e8e6df; }
+  .now-title div { display: grid; gap: 2px; }
+  .now-title strong { font-size: 11px; }
+  .now-title small { color: var(--muted); font-size: 9px; }
+  #queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  #queue li { display: grid; gap: 5px; border-radius: 10px; background: rgba(255, 254, 250, 0.7); padding: 9px 12px; font-size: 11px; }
+  #queue li > div:first-child { font-weight: 700; }
+  #queue pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; background: #f3efe8; padding: 0.5rem; border-radius: 6px; font-size: 10px; margin: 4px 0 0; }
+  #queue details summary { cursor: pointer; font-size: 10px; color: var(--muted); }
+  #queue button.secondary { justify-self: start; padding: 6px 10px; font-size: 10px; }
+  .progress { height: 5px; overflow: hidden; border-radius: 999px; background: #e9e7e2; }
+  .progress i { display: block; height: 100%; border-radius: inherit; background: var(--mint); }
+
+  /* notices */
+  .notice { border-radius: 10px; background: var(--amber); border: 1px solid #f0dcc0; padding: 10px 12px; margin-top: 8px; color: var(--amber-ink); font-size: 11px; }
+
+  /* lyrics confirmation (restyled fully in the next pass) */
+  .lyrics-preview { font-size: 12px; }
+  .lyrics-preview audio { width: 100%; margin: 8px 0; }
+  .sync-lines { max-height: 14rem; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); padding: 8px 12px; margin: 8px 0; }
+  .sync-lines div { padding: 3px 0; color: var(--muted); }
+  .sync-lines div.current { color: var(--ink); font-weight: 700; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .chips button { padding: 6px 11px; font-size: 11px; }
   .chips button.suggest { background: #9a4b00; }
-  .exits { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
-  .lyrics-preview textarea { width: 100%; min-height: 5rem; border: 1px solid #d8d0c2; border-radius: 8px; padding: 0.5rem; font: inherit; font-size: 0.85rem; }
-  #queue details summary { cursor: pointer; font-size: 0.8rem; color: #6b645a; }
-  #queue button.secondary { margin-top: 0.3rem; padding: 0.3rem 0.8rem; }
-  .notice { background: #fbf4e4; border: 1px solid #eadfc0; border-radius: 8px; padding: 0.6rem 0.9rem; margin-top: 0.75rem; font-size: 0.9rem; }
+  .exits { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .lyrics-preview textarea { width: 100%; min-height: 5rem; border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 12px; }
+
+  /* USB + session rows */
+  .stack { display: grid; gap: 4px; }
+  .stack label { font-size: 12px; }
+  #yt-session { margin-top: 12px; color: var(--muted); font-size: 11px; }
+  #yt-session button { padding: 7px 12px; font-size: 11px; }
+
+  @media (max-width: 900px) {
+    .a-content { grid-template-columns: minmax(0, 1fr); }
+    .a-hero { flex-direction: column; align-items: stretch; }
+    .a-header { grid-template-columns: 1fr auto; }
+    .a-stepper { display: none; }
+    .a-now { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>
 </head>
 <body>
 <div id="lan-banner" hidden style="background:#a33;color:#fff;padding:0.5rem 2rem;font-size:0.9rem">
   ⚠️ 目前對整個 Wi-Fi 開放且未設定密碼 — 同一網路上的任何人都能控制 Song Hub。重新啟動並設定密碼可加上保護。
 </div>
-<header>
-  <h1>Song Hub<small>廣東歌收藏工具</small></h1>
-  <span id="ffmpeg-status" class="muted">檢查中…</span>
+
+<header class="a-header">
+  <a class="brand" href="/" aria-label="Song Hub">
+    <span class="brand-mark"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span></span>
+    <span><strong>Song Hub</strong><small>廣東歌收藏工具</small></span>
+  </a>
+  <div class="a-stepper" id="stepper" aria-label="流程">
+    <span data-step="1"><b>1</b>找歌曲</span>
+    <i></i>
+    <span data-step="2"><b>2</b>確認歌詞</span>
+    <i></i>
+    <span data-step="3"><b>3</b>放入 USB</span>
+  </div>
+  <span id="ffmpeg-status">檢查中…</span>
 </header>
+
 <main>
-  <section>
-    <h2>第一步 · 找歌曲</h2>
-    <form class="search" id="search-form">
-      <input type="text" id="query" placeholder="輸入歌名、歌手，或貼上 YouTube 連結" autocomplete="off" autofocus>
-      <button type="submit">搜尋</button>
-    </form>
-    <p id="search-error" class="error" hidden></p>
-    <div id="yt-session" class="muted" style="margin-top:0.6rem;font-size:0.85rem"></div>
-    <ul class="results" id="results"></ul>
-  </section>
-
-  <section id="confirm-panel" class="card" hidden>
-    <h2>確認歌曲資料</h2>
-    <p class="muted">確認一次即為準；之後檔名、標籤、歌詞搜尋都以此為準。</p>
-    <div id="confirm-warnings"></div>
-    <label for="f-title">歌名</label>
-    <input type="text" id="f-title">
-    <label for="f-artist">歌手</label>
-    <input type="text" id="f-artist">
-    <label for="f-album">專輯（可留空）</label>
-    <input type="text" id="f-album">
-    <div class="actions">
-      <button id="confirm-download">確認下載</button>
-      <button class="secondary" id="confirm-cancel">返回</button>
+  <section class="a-hero">
+    <div>
+      <span class="eyebrow">第一步 · 揀啱版本</span>
+      <h1>你今日想帶邊首歌上車？</h1>
+      <p>搜尋歌名或歌手，也可以直接貼上 YouTube 網址。</p>
     </div>
-    <p id="confirm-error" class="error" hidden></p>
+    <div class="hero-search">
+      <form class="search-box" id="search-form">
+        <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
+        <input type="text" id="query" placeholder="輸入歌名、歌手，或貼上 YouTube 連結" autocomplete="off" autofocus aria-label="搜尋歌名、歌手或 YouTube 網址">
+        <button type="submit">搜尋</button>
+      </form>
+      <div id="yt-session"></div>
+    </div>
   </section>
 
-  <section>
-    <h2>下載佇列</h2>
-    <ul id="queue" class="muted"></ul>
+  <section class="a-content">
+    <div class="a-results">
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow">搜尋結果</span>
+          <h2 id="results-heading">還沒有搜尋</h2>
+        </div>
+        <span class="hint">請根據頻道、長度和版本選擇</span>
+      </div>
+      <p id="search-error" class="error" hidden></p>
+      <ul class="results" id="results"></ul>
+    </div>
+
+    <aside class="a-decision">
+      <span class="eyebrow">已選版本</span>
+      <div id="confirm-empty" class="decision-empty">
+        <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>
+        還沒有揀版本。<br>搜尋後在左邊選一個版本，<br>這裡會顯示要確認的資料。
+      </div>
+      <div id="confirm-panel" hidden>
+        <h2 id="confirm-heading"></h2>
+        <div id="confirm-warnings"></div>
+        <label for="f-title">歌名</label>
+        <input type="text" id="f-title">
+        <label for="f-artist">歌手</label>
+        <input type="text" id="f-artist">
+        <label for="f-album">專輯（可留空）</label>
+        <input type="text" id="f-album">
+        <div class="actions">
+          <button id="confirm-download" class="full">加入下載佇列</button>
+          <button class="secondary full" id="confirm-cancel">返回</button>
+        </div>
+        <p id="confirm-error" class="error" hidden></p>
+        <p class="microcopy">確認一次即為準；之後檔名、標籤、歌詞搜尋都以此為準。</p>
+      </div>
+    </aside>
   </section>
 
-  <section>
-    <h2>曲庫 <button class="secondary" id="rescan" style="font-size:0.8rem">重新掃描</button></h2>
+  <section class="a-now">
+    <div class="now-title">
+      <span><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></span></span>
+      <div><strong>進行中的工作</strong><small id="queue-count">目前沒有下載工作</small></div>
+    </div>
+    <ul id="queue"></ul>
+  </section>
+
+  <section class="panel">
+    <div class="section-heading">
+      <div>
+        <span class="eyebrow">第二步 · 確認歌詞</span>
+        <h2>曲庫</h2>
+      </div>
+      <button class="secondary" id="rescan">重新掃描</button>
+    </div>
     <p id="rescan-report" class="muted" hidden></p>
     <ul class="results" id="library"></ul>
   </section>
 
-  <section class="card" id="export-section">
-    <h2>放入 USB</h2>
+  <section class="panel" id="export-section">
+    <div class="section-heading">
+      <div>
+        <span class="eyebrow">第三步 · 放入 USB</span>
+        <h2>匯出到隨身碟</h2>
+      </div>
+      <button class="secondary" id="export-refresh">重新整理隨身碟</button>
+    </div>
     <div id="export-tracks" class="muted">曲庫還沒有歌曲。</div>
     <div id="export-volumes" class="muted">尋找隨身碟中…</div>
-    <div class="actions">
+    <div class="actions" style="margin-top:14px">
       <button id="export-check">檢查並匯出</button>
-      <button class="secondary" id="export-refresh">重新整理隨身碟</button>
     </div>
     <div id="export-plan"></div>
     <div id="export-progress" class="muted" hidden></div>
@@ -116,10 +274,23 @@
   </section>
 </main>
 <script>
+
 const HEADERS = { "X-SongHub": "1", "Content-Type": "application/json" };
 let selected = null;
 
 function el(id) { return document.getElementById(id); }
+
+function setStep(step) {
+  for (const node of document.querySelectorAll("#stepper span")) {
+    node.classList.toggle("is-active", Number(node.dataset.step) === step);
+  }
+}
+setStep(1);
+
+function showConfirmPanel(on) {
+  el("confirm-panel").hidden = !on;
+  el("confirm-empty").hidden = on;
+}
 
 function formatDuration(seconds) {
   if (seconds == null) return "";
@@ -196,20 +367,48 @@ el("search-form").addEventListener("submit", async (event) => {
   if (!q) return;
   el("search-error").hidden = true;
   el("results").innerHTML = "";
+  el("results-heading").textContent = "搜尋中…";
+  setStep(1);
   const response = await fetch("/api/search?q=" + encodeURIComponent(q));
   const body = await response.json();
   if (!response.ok) {
+    el("results-heading").textContent = "搜尋沒有結果";
     el("search-error").textContent = body.detail;
     el("search-error").hidden = false;
     return;
   }
+  el("results-heading").textContent = body.results.length
+    ? `「${q}」的 ${body.results.length} 個版本`
+    : `「${q}」找不到版本`;
   for (const result of body.results) renderResult(result);
 });
 
+function albumArt(src, durationSeconds) {
+  const art = document.createElement("div");
+  art.className = "result-art";
+  const note = document.createElement("span");
+  note.className = "art-note";
+  note.textContent = "♪";
+  art.append(note);
+  if (src) {
+    const img = document.createElement("img");
+    img.src = src;
+    img.addEventListener("error", () => img.remove());
+    art.append(img);
+  }
+  const duration = formatDuration(durationSeconds);
+  if (duration) {
+    const badge = document.createElement("span");
+    badge.className = "art-duration";
+    badge.textContent = duration;
+    art.append(badge);
+  }
+  return art;
+}
+
 function renderResult(result) {
   const item = document.createElement("li");
-  const img = document.createElement("img");
-  if (result.thumbnail_url) img.src = result.thumbnail_url;
+  const img = albumArt(result.thumbnail_url, result.duration_seconds);
   const info = document.createElement("div");
   info.className = "result-main";
   const title = document.createElement("div");
@@ -220,7 +419,7 @@ function renderResult(result) {
   if (result.in_library_track_id) title.innerHTML += ' <span class="badge owned">已在曲庫</span>';
   const meta = document.createElement("div");
   meta.className = "muted";
-  meta.textContent = result.channel + "　" + formatDuration(result.duration_seconds);
+  meta.textContent = result.channel;
   info.append(title, meta);
   const pick = document.createElement("button");
   if (result.in_library_track_id) {
@@ -231,7 +430,11 @@ function renderResult(result) {
     pick.disabled = true;
   } else {
     pick.textContent = "選擇";
-    pick.addEventListener("click", () => openConfirm(result));
+    pick.addEventListener("click", () => {
+      for (const row of el("results").children) row.classList.remove("is-selected");
+      item.classList.add("is-selected");
+      openConfirm(result);
+    });
   }
   item.append(img, info, pick);
   el("results").append(item);
@@ -239,6 +442,7 @@ function renderResult(result) {
 
 function openConfirm(result) {
   selected = result;
+  el("confirm-heading").textContent = result.prefill.title;
   el("f-title").value = result.prefill.title;
   el("f-artist").value = result.prefill.artist;
   el("f-album").value = "";
@@ -257,11 +461,11 @@ function openConfirm(result) {
     addNotice("曲庫已有相近歌曲：" + similar.artist + "《" + similar.title + "》 — 不同版本可以並存。");
   }
   el("confirm-error").hidden = true;
-  el("confirm-panel").hidden = false;
+  showConfirmPanel(true);
   el("f-title").focus();
 }
 
-el("confirm-cancel").addEventListener("click", () => { el("confirm-panel").hidden = true; selected = null; });
+el("confirm-cancel").addEventListener("click", () => { showConfirmPanel(false); selected = null; });
 
 el("confirm-download").addEventListener("click", async () => {
   if (!selected) return;
@@ -278,7 +482,7 @@ el("confirm-download").addEventListener("click", async () => {
     el("confirm-error").hidden = false;
     return;
   }
-  el("confirm-panel").hidden = true;
+  showConfirmPanel(false);
   selected = null;
   refreshQueue();
 });
@@ -305,8 +509,12 @@ async function refreshQueue() {
   const body = await response.json();
   const queue = el("queue");
   queue.innerHTML = "";
+  const active = body.jobs.filter(job => ["queued", "running"].includes(job.status)).length;
+  el("queue-count").textContent = active
+    ? `${active} 首歌正在處理`
+    : (body.jobs.length ? `${body.jobs.length} 項工作已完成或停下` : "目前沒有下載工作");
   if (!body.jobs.length) {
-    queue.innerHTML = "<li>目前沒有下載工作。</li>";
+    queue.innerHTML = '<li class="muted">目前沒有下載工作。</li>';
     return;
   }
   for (const job of body.jobs) {
@@ -358,9 +566,7 @@ async function refreshLibrary() {
 
 function renderTrack(track) {
   const item = document.createElement("li");
-  const img = document.createElement("img");
-  img.src = `/api/tracks/${track.id}/art`;
-  img.addEventListener("error", () => { img.style.visibility = "hidden"; });
+  const img = albumArt(`/api/tracks/${track.id}/art`, null);
   const info = document.createElement("div");
   info.className = "result-main";
   const title = document.createElement("div");
@@ -388,6 +594,7 @@ function renderTrack(track) {
 async function toggleLyrics(item, track) {
   const existing = item.querySelector(".lyrics-preview");
   if (existing) { existing.remove(); return; }
+  setStep(2);
   const payload = await (await fetch(`/api/tracks/${track.id}/lyrics`)).json();
   const box = document.createElement("div");
   box.className = "lyrics-preview";
@@ -669,6 +876,7 @@ el("export-check").addEventListener("click", async () => {
 });
 
 function renderExportPlan(plan, volumeId, ids) {
+  setStep(3);
   const box = el("export-plan");
   box.innerHTML = "";
   const decisions = {};
