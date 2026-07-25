@@ -32,7 +32,7 @@ AUTH_COOKIE_NAMES = frozenset({"SID", "SAPISID", "__Secure-1PSID", "__Secure-3PS
 SIGNIN_TIMEOUT_SECONDS = 300.0
 RENEWAL_TIMEOUT_SECONDS = 60.0
 CHROME_MISSING_DETAIL = "找不到 Google Chrome，請先安裝後再登入 YouTube。"
-SIGNIN_FAILED_DETAIL = "沒有偵測到登入狀態，視窗可能太早關閉了。"
+SIGNIN_FAILED_DETAIL = "關閉視窗後沒有偵測到登入狀態，請再試一次，並確認登入完成後才關閉視窗。"
 # a bot check with no session to renew: retrying cannot help, only signing in can
 SIGNIN_NEEDED_DETAIL = "YouTube 要求驗證。請按「登入 YouTube」建立登入狀態後再重試。"
 RENEWAL_FAILED_DETAIL = "登入狀態可能已失效，請重新登入 YouTube。"
@@ -219,30 +219,63 @@ class CdpSessionCapturer:
             time.sleep(0.2)
         raise TimeoutError("Chrome did not open its DevTools port")
 
-    def _launch(self, headless: bool) -> subprocess.Popen[bytes]:
+    def _launch(self, *, debug_port: bool, headless: bool) -> subprocess.Popen[bytes]:
         chrome = find_chrome()
         self.profile_dir.mkdir(parents=True, exist_ok=True)
-        (self.profile_dir / "DevToolsActivePort").unlink(missing_ok=True)
         arguments = [
             str(chrome),
             f"--user-data-dir={self.profile_dir}",
-            # port 0 → Chrome picks a free one and writes it to DevToolsActivePort;
-            # it binds loopback only, and the process dies as soon as we capture
-            "--remote-debugging-port=0",
             "--no-first-run",
             "--no-default-browser-check",
         ]
+        if debug_port:
+            (self.profile_dir / "DevToolsActivePort").unlink(missing_ok=True)
+            # port 0 → Chrome picks a free one and writes it to DevToolsActivePort;
+            # it binds loopback only, and the process dies as soon as we capture
+            arguments.append("--remote-debugging-port=0")
         if headless:
             arguments.append("--headless=new")
         arguments.append(YOUTUBE_URL)
         return subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def capture(self, cookies_path: Path, *, headless: bool, timeout: float) -> bool:
-        """Launch Chrome, wait for a signed-in session, write it, and shut down."""
+        """Capture the YouTube Session, signing in first when not renewing.
+
+        Sign-in and reading are two separate launches on purpose. Google refuses
+        to sign anyone in to a Chrome that exposes a debug port — "This browser or
+        app may not be secure" — so phase one is a plain browser with no port, and
+        only phase two enables CDP. Chrome also allows one process per profile
+        directory, so phase two cannot start until the operator closes phase one.
+        """
         deadline = time.monotonic() + timeout
-        process = self._process = self._launch(headless)
+        if not headless:
+            if not self._await_sign_in(deadline):
+                return False
+            # signing in may have consumed the whole budget; the read needs its own
+            deadline = max(deadline, time.monotonic() + RENEWAL_TIMEOUT_SECONDS)
+        return self._read_session(cookies_path, deadline)
+
+    def _await_sign_in(self, deadline: float) -> bool:
+        """Open a plain Chrome and wait for the operator to close it."""
+        process = self._process = self._launch(debug_port=False, headless=False)
         try:
-            port = self._port(deadline)
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    return True  # window closed: whatever happened, happened
+                time.sleep(0.5)
+            return False
+        finally:
+            self._shut_down(process)
+            self._process = None
+
+    def _read_session(self, cookies_path: Path, deadline: float) -> bool:
+        """Reattach the profile with CDP and write whatever session it holds."""
+        process = self._process = self._launch(debug_port=True, headless=True)
+        try:
+            try:
+                port = self._port(deadline)
+            except TimeoutError:
+                return False  # an expected outcome, not an error for the caller
             while time.monotonic() < deadline:
                 try:
                     cookies = read_cookies(port)
@@ -252,7 +285,7 @@ class CdpSessionCapturer:
                     write_netscape(cookies_path, cookies)
                     return True
                 if process.poll() is not None:
-                    return False  # window closed before signing in
+                    return False
                 time.sleep(1.5)
             return False
         finally:

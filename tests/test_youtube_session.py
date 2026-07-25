@@ -93,6 +93,84 @@ def test_each_auth_cookie_name_marks_a_session(tmp_path, name):
     assert has_youtube_session(path) is True
 
 
+# --- how Chrome is launched --------------------------------------------------
+
+
+class FakeProcess:
+    def __init__(self, exits_after=0):
+        self._polls = 0
+        self._exits_after = exits_after
+
+    def poll(self):
+        self._polls += 1
+        return 0 if self._polls > self._exits_after else None
+
+    def terminate(self):
+        pass
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        pass
+
+
+def capture_launches(tmp_path, monkeypatch):
+    """Record the argv of every Chrome launch, without starting one."""
+    from songhub import session as session_module
+
+    launches = []
+
+    def fake_popen(arguments, **kwargs):
+        launches.append(arguments)
+        return FakeProcess()
+
+    monkeypatch.setattr(session_module.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(session_module, "find_chrome", lambda: tmp_path / "chrome")
+    return launches
+
+
+def test_sign_in_never_exposes_a_debug_port(tmp_path, monkeypatch):
+    """Google refuses sign-in to a Chrome with --remote-debugging-port."""
+    from songhub.session import CdpSessionCapturer
+
+    launches = capture_launches(tmp_path, monkeypatch)
+    capturer = CdpSessionCapturer(tmp_path / "profile")
+    capturer._await_sign_in(deadline=time.monotonic() + 1.0)
+
+    assert len(launches) == 1
+    signin = launches[0]
+    assert not any("remote-debugging-port" in argument for argument in signin)
+    assert not any("headless" in argument for argument in signin)
+    assert signin[-1] == "https://www.youtube.com"
+
+
+def test_reading_the_session_uses_a_headless_debug_port(tmp_path, monkeypatch):
+    from songhub.session import CdpSessionCapturer
+
+    launches = capture_launches(tmp_path, monkeypatch)
+    capturer = CdpSessionCapturer(tmp_path / "profile")
+    # no DevToolsActivePort ever appears, so this gives up rather than hanging
+    capturer._read_session(tmp_path / "cookies.txt", deadline=time.monotonic() + 0.5)
+
+    assert len(launches) == 1
+    read = launches[0]
+    assert "--remote-debugging-port=0" in read
+    assert "--headless=new" in read
+
+
+def test_renewal_skips_the_sign_in_window_entirely(tmp_path, monkeypatch):
+    from songhub.session import CdpSessionCapturer
+
+    launches = capture_launches(tmp_path, monkeypatch)
+    capturer = CdpSessionCapturer(tmp_path / "profile")
+    capturer.capture(tmp_path / "cookies.txt", headless=True, timeout=0.5)
+
+    # a renewal signs nobody in, so Google's block does not apply to it
+    assert len(launches) == 1
+    assert "--remote-debugging-port=0" in launches[0]
+
+
 # --- the HTTP seam -----------------------------------------------------------
 
 
