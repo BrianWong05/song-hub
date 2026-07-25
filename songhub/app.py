@@ -161,6 +161,9 @@ def create_app(config: Config) -> FastAPI:
             db.mark_running_jobs_interrupted(connection)
 
     app = FastAPI(title="Song Hub", lifespan=lifespan)
+    # the CLI ends the streams from its signal handler; uvicorn will not exit
+    # while an SSE response is still open
+    app.state.broadcaster = broadcaster
     # per-launch session token: process exit invalidates every session (#9)
     session_token = secrets.token_urlsafe(32)
     auth_required = config.lan_enabled and config.lan_password is not None

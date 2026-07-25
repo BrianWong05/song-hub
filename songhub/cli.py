@@ -4,10 +4,13 @@ import socket
 import threading
 import webbrowser
 from pathlib import Path
+from types import FrameType
 
 import uvicorn
+from fastapi import FastAPI
 
 from songhub.app import DEFAULT_PORT, Config, create_app
+from songhub.events import Broadcaster
 from songhub.preflight import check_ffmpeg
 
 
@@ -78,4 +81,20 @@ def main(argv: list[str] | None = None) -> None:
         timer = threading.Timer(0.8, webbrowser.open, [url])
         timer.daemon = True
         timer.start()
-    uvicorn.run(app, host=bind_host, port=args.port, log_level="warning")
+    serve(app, host=bind_host, port=args.port)
+
+
+def serve(app: FastAPI, *, host: str, port: int) -> None:
+    """Run uvicorn, releasing the SSE streams when a signal arrives.
+
+    Without this, Ctrl+C closes the listening socket and then waits forever for
+    the open `/api/events` responses, which never finish on their own.
+    """
+    broadcaster: Broadcaster = app.state.broadcaster
+
+    class Server(uvicorn.Server):
+        def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+            broadcaster.close()
+            super().handle_exit(sig, frame)
+
+    Server(uvicorn.Config(app, host=host, port=port, log_level="warning")).run()

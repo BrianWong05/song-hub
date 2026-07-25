@@ -72,8 +72,8 @@ def test_cli_lan_wiring(monkeypatch, capsys, tmp_path):
 
     captured = {}
     monkeypatch.setattr(cli, "getpass", type("G", (), {"getpass": staticmethod(lambda prompt: "")}))
-    monkeypatch.setattr(cli.uvicorn, "run",
-                        lambda app, host, port, log_level: captured.update(host=host))
+    monkeypatch.setattr(cli, "serve",
+                        lambda app, *, host, port: captured.update(host=host))
     monkeypatch.setattr(cli, "create_app", lambda config: captured.update(config=config) or object())
     monkeypatch.setattr(cli, "local_ip", lambda: "192.168.1.99")
 
