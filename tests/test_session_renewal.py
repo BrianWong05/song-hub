@@ -98,6 +98,45 @@ def test_a_signed_out_app_never_launches_chrome_on_a_bot_check(
     assert capturer.calls == [], "nothing to renew when signed out"
 
 
+def test_a_signed_out_bot_check_asks_the_operator_to_sign_in(
+    config, capturer, fixture_audio, fixture_thumb,
+):
+    config.source_provider = AlwaysBotChecked(
+        audio_file=fixture_audio, thumb_bytes=fixture_thumb)
+    with start_worker_client(config) as client:
+        job_id = confirm(client).json()["job"]["id"]
+        job = wait_for_job(client, job_id)
+    # inviting a retry would be a lie — only signing in can help
+    assert "登入 YouTube" in job["detail"]
+
+
+def test_a_network_failure_still_reports_a_network_failure(
+    config, capturer, fixture_audio, fixture_thumb,
+):
+    provider = FakeSourceProvider(audio_file=fixture_audio, thumb_bytes=fixture_thumb)
+    provider.fetch_error = OSError("connection reset")
+    config.source_provider = provider
+    with start_worker_client(config) as client:
+        job_id = confirm(client).json()["job"]["id"]
+        job = wait_for_job(client, job_id)
+    assert "登入" not in job["detail"], "a network fault must not be blamed on the session"
+
+
+def test_a_rate_limit_is_not_blamed_on_the_session(
+    config, capturer, fixture_audio, fixture_thumb,
+):
+    """SourceThrottled also covers rate limits, which signing in cannot fix."""
+    provider = FakeSourceProvider(audio_file=fixture_audio, thumb_bytes=fixture_thumb)
+    provider.fetch_error = SourceThrottled("HTTP Error 429: Too Many Requests")
+    config.source_provider = provider
+    with start_worker_client(config) as client:
+        sign_in(client)
+        job_id = confirm(client).json()["job"]["id"]
+        job = wait_for_job(client, job_id)
+    assert "登入" not in job["detail"]
+    assert capturer.headless_calls == [], "a rate limit must not launch Chrome"
+
+
 def test_a_failed_renewal_asks_the_operator_to_sign_in(
     config, capturer, fixture_audio, fixture_thumb,
 ):
@@ -118,7 +157,8 @@ def test_a_bot_check_during_search_renews_without_blocking_the_search(client, ca
     from songhub.source import SourceThrottled
 
     sign_in(client)
-    config.source_provider.search = lambda query: (_ for _ in ()).throw(SourceThrottled(query))
+    config.source_provider.search = lambda query: (_ for _ in ()).throw(
+        SourceThrottled("Sign in to confirm you're not a bot"))
     assert client.get("/api/search", params={"q": "喜帖街"}).status_code == 503
     for _ in range(100):  # renewal is fired in the background, not awaited
         if capturer.headless_calls:

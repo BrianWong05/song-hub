@@ -33,6 +33,8 @@ SIGNIN_TIMEOUT_SECONDS = 300.0
 RENEWAL_TIMEOUT_SECONDS = 60.0
 CHROME_MISSING_DETAIL = "找不到 Google Chrome，請先安裝後再登入 YouTube。"
 SIGNIN_FAILED_DETAIL = "沒有偵測到登入狀態，視窗可能太早關閉了。"
+# a bot check with no session to renew: retrying cannot help, only signing in can
+SIGNIN_NEEDED_DETAIL = "YouTube 要求驗證。請按「登入 YouTube」建立登入狀態後再重試。"
 RENEWAL_FAILED_DETAIL = "登入狀態可能已失效，請重新登入 YouTube。"
 COOKIES_FILENAME = "cookies.txt"
 PROFILE_DIRNAME = "youtube-profile"

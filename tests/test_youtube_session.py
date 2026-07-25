@@ -48,6 +48,27 @@ def test_session_cookies_are_written_with_zero_expiry(tmp_path):
     assert path.read_text(encoding="utf-8").splitlines()[-1].split("\t")[4] == "0"
 
 
+def test_yt_dlp_can_load_what_we_write(tmp_path):
+    """The load-bearing contract: our writer against yt-dlp's own parser."""
+    path = tmp_path / "cookies.txt"
+    write_netscape(path, [
+        {"name": "SID", "value": "g.a000abc", "domain": ".youtube.com", "path": "/",
+         "secure": True, "httpOnly": False, "expires": 1788000000.123456},
+        {"name": "YSC", "value": "sessiononly", "domain": ".youtube.com", "path": "/",
+         "secure": True, "httpOnly": True, "expires": -1},
+        {"name": "PREF", "value": "tz=Asia.Taipei", "domain": ".youtube.com", "path": "/"},
+    ])
+    from yt_dlp import YoutubeDL
+
+    with YoutubeDL({"cookiefile": str(path), "quiet": True, "no_warnings": True}) as ydl:
+        loaded = {cookie.name: cookie for cookie in ydl.cookiejar}
+    assert set(loaded) == {"SID", "YSC", "PREF"}
+    assert loaded["SID"].value == "g.a000abc"
+    assert loaded["SID"].expires == 1788000000  # fractional seconds truncated, not rejected
+    assert loaded["YSC"].discard is True  # CDP's -1 became a session cookie
+    assert loaded["SID"].secure is True and loaded["PREF"].secure is False
+
+
 def test_reading_the_file_exposes_names_but_never_values(tmp_path):
     path = tmp_path / "cookies.txt"
     write_netscape(path, [{"name": "SID", "value": "top-secret", "domain": ".youtube.com"}])

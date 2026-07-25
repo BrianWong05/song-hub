@@ -10,6 +10,7 @@ from songhub.lrclib import LrclibClient
 from songhub.lyrics import format_lrc
 from songhub.pipeline import JobFailure, WorkerCancelled, probe_duration, run_job
 from songhub.resolver import candidate_display_lines, resolve_candidates
+from songhub.session import SIGNIN_NEEDED_DETAIL
 from songhub.source import SourceProvider
 from songhub.speech import Aligner, gather_evidence
 from songhub.verify import verify
@@ -187,7 +188,8 @@ class Worker:
             except WorkerCancelled:
                 return  # lifespan shutdown marks the row interrupted
             except JobFailure as failure:
-                if failure.throttled and not renewed:
+                signed_in = self.session.state()["signed_in"]
+                if failure.bot_check and not renewed and signed_in:
                     # YouTube refused us: refresh the session from the retained
                     # profile and retry at once, without spending an attempt
                     renewed = True
@@ -195,6 +197,9 @@ class Worker:
                                    "stage": "renewing_session"})
                     if await asyncio.to_thread(self.session.renew):
                         continue
+                # a bot check with nothing to renew: say what would actually help,
+                # instead of inviting a retry that cannot succeed
+                detail = SIGNIN_NEEDED_DETAIL if failure.bot_check and not signed_in else failure.detail
                 if failure.retryable and attempt < len(backoffs):
                     with db.connect(self.config.db_path) as connection:
                         db.update_job(connection, job["id"], stage="retry_wait")
@@ -208,11 +213,11 @@ class Worker:
                 with db.connect(self.config.db_path) as connection:
                     db.update_job(
                         connection, job["id"], status="failed", stage=None,
-                        category=failure.category, detail=failure.detail,
+                        category=failure.category, detail=detail,
                         error_output=failure.output, attempts=attempt + 1,
                     )
                 self._publish({
                     "type": "job", "id": job["id"], "status": "failed",
-                    "category": failure.category, "detail": failure.detail,
+                    "category": failure.category, "detail": detail,
                 })
                 return

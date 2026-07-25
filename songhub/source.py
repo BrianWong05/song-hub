@@ -21,6 +21,15 @@ class ToolingOutdated(Exception):
 
 GONE_MARKERS = ("video unavailable", "private video", "has been removed", "not available")
 OUTDATED_MARKERS = ("unable to extract", "unsupported url", "no video formats")
+# YouTube's own wording when it wants a signed-in session, as opposed to a rate
+# limit or a network fault — which SourceThrottled also covers, and which no
+# amount of signing in would fix
+BOT_CHECK_MARKERS = ("not a bot", "sign in to confirm")
+
+
+def looks_like_bot_check(message: str) -> bool:
+    lowered = message.lower()
+    return any(marker in lowered for marker in BOT_CHECK_MARKERS)
 
 
 def classify_download_error(message: str) -> str:

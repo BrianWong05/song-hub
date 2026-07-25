@@ -40,6 +40,7 @@ from songhub.source import (
     YtDlpProvider,
     ineligible_reason,
     is_long_video,
+    looks_like_bot_check,
 )
 from songhub.urls import VIDEO_ID_RE, UnsupportedUrl, parse_pasted_url
 from songhub.volumes import RealVolumeGateway, VolumeGateway
@@ -280,10 +281,12 @@ def create_app(config: Config) -> FastAPI:
                 results = source.search(q)
         except VideoNotFound:
             raise HTTPException(status_code=404, detail=VIDEO_GONE_DETAIL)
-        except SourceThrottled:
-            # refresh in the background so the next search can succeed, without
-            # making this one wait on a browser launch
-            session.renew_in_background()
+        except SourceThrottled as throttled:
+            if looks_like_bot_check(str(throttled)):
+                # refresh in the background so the next search can succeed, without
+                # making this one wait on a browser launch. A rate limit or network
+                # fault reaches here too, and no session would fix either.
+                session.renew_in_background()
             raise HTTPException(status_code=503, detail=SOURCE_THROTTLED_DETAIL)
         return {"results": [result_payload(result) for result in results]}
 

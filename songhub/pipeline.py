@@ -13,6 +13,7 @@ from songhub.source import (
     ToolingOutdated,
     VideoNotFound,
     ineligible_reason,
+    looks_like_bot_check,
 )
 
 if TYPE_CHECKING:
@@ -33,14 +34,14 @@ class WorkerCancelled(Exception):
 
 class JobFailure(Exception):
     def __init__(self, category: str, detail: str, output: str | None = None,
-                 throttled: bool = False) -> None:
+                 bot_check: bool = False) -> None:
         super().__init__(detail)
         self.category = category
         self.detail = detail
         self.output = output
-        # YouTube refused us rather than the network failing — the one failure a
-        # fresh YouTube Session can fix (#25)
-        self.throttled = throttled
+        # YouTube demanded a signed-in session rather than the network failing —
+        # the one failure a fresh YouTube Session can fix (#25)
+        self.bot_check = bot_check
 
     @property
     def retryable(self) -> bool:
@@ -53,7 +54,8 @@ def _map_source_error(error: Exception) -> JobFailure:
     if isinstance(error, ToolingOutdated):
         return JobFailure("outdated", OUTDATED_DETAIL, str(error))
     if isinstance(error, SourceThrottled):
-        return JobFailure("transient", TRANSIENT_DETAIL, str(error), throttled=True)
+        return JobFailure("transient", TRANSIENT_DETAIL, str(error),
+                          bot_check=looks_like_bot_check(str(error)))
     return JobFailure("transient", UNEXPECTED_DETAIL, repr(error))
 
 
