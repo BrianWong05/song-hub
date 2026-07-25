@@ -12,16 +12,20 @@ _Avoid_: Track, video
 A person or group credited for a Song or a particular performance.
 _Avoid_: Singer, YouTube channel
 
+**Audio Source**:
+A place a recording of a Song can come from — a site Song Hub can search, a site it can fetch a pasted link from, or the local disk.
+_Avoid_: Source, provider, platform
+
 **Search Result**:
-A YouTube video that may contain the desired recording of a Song and can be inspected before selection.
-_Avoid_: Song, download
+A recording offered by an Audio Source that may be the desired recording of a Song and can be inspected before selection.
+_Avoid_: Song, download, video
 
 **YouTube Session**:
 An authenticated YouTube identity Song Hub borrows so its requests are treated as a person's rather than a bot's. Established once by signing in with a dedicated account, then renewed without further sign-in until YouTube invalidates it.
 _Avoid_: Login, cookies, Google account
 
 **Download Job**:
-A request to turn one selected Search Result into a Library Track.
+A request to turn one selected Search Result, or one imported local file, into a Library Track.
 _Avoid_: Task, queue item
 
 **Library Track**:
