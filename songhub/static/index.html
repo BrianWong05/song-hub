@@ -155,7 +155,7 @@ async function refreshYoutubeSession() {
 
   const detail = document.createElement("span");
   if (session.status === "waiting") {
-    detail.textContent = "已開啟 Chrome 視窗：請在其中登入 YouTube，登入完成後關閉該視窗，Song Hub 就會接手。";
+    detail.textContent = "已開啟 Chrome 視窗：請在其中登入 YouTube。登入完成後 Song Hub 會自動接手並關閉視窗。";
     box.append(detail);
     setTimeout(refreshYoutubeSession, 1500);
     return;

@@ -115,7 +115,7 @@ class FakeProcess:
         pass
 
 
-def capture_launches(tmp_path, monkeypatch):
+def capture_launches(tmp_path, monkeypatch, process=None):
     """Record the argv of every Chrome launch, without starting one."""
     from songhub import session as session_module
 
@@ -123,11 +123,66 @@ def capture_launches(tmp_path, monkeypatch):
 
     def fake_popen(arguments, **kwargs):
         launches.append(arguments)
-        return FakeProcess()
+        return process or FakeProcess()
 
     monkeypatch.setattr(session_module.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(session_module, "find_chrome", lambda: tmp_path / "chrome")
+    monkeypatch.setattr(session_module, "SIGNIN_POLL_SECONDS", 0.01)
     return launches
+
+
+def write_chrome_cookie_db(profile, names):
+    """A Chrome-shaped Cookies database holding only names and opaque values."""
+    import sqlite3
+
+    default = profile / "Default"
+    default.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(default / "Cookies")
+    connection.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, encrypted_value BLOB)")
+    connection.executemany(
+        "INSERT INTO cookies VALUES (?, ?, ?)",
+        [(".youtube.com", name, b"\x01\x00encrypted") for name in names],
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_profile_names_are_readable_without_decrypting_values(tmp_path):
+    from songhub.session import CdpSessionCapturer
+
+    profile = tmp_path / "profile"
+    write_chrome_cookie_db(profile, ["SID", "PREF"])
+    assert CdpSessionCapturer(profile)._profile_cookie_names() == {"SID", "PREF"}
+
+
+def test_a_missing_profile_database_yields_no_names(tmp_path):
+    from songhub.session import CdpSessionCapturer
+
+    assert CdpSessionCapturer(tmp_path / "absent")._profile_cookie_names() == set()
+
+
+def test_sign_in_is_detected_while_chrome_stays_open(tmp_path, monkeypatch):
+    """macOS keeps Chrome alive after its last window closes (#25)."""
+    from songhub.session import CdpSessionCapturer
+
+    profile = tmp_path / "profile"
+    write_chrome_cookie_db(profile, ["SID", "__Secure-1PSID"])
+    never_exits = FakeProcess(exits_after=10**9)
+    capture_launches(tmp_path, monkeypatch, process=never_exits)
+
+    capturer = CdpSessionCapturer(profile)
+    assert capturer._await_sign_in(deadline=time.monotonic() + 5.0) is True
+
+
+def test_waiting_gives_up_when_no_session_ever_appears(tmp_path, monkeypatch):
+    from songhub.session import CdpSessionCapturer
+
+    profile = tmp_path / "profile"
+    write_chrome_cookie_db(profile, ["PREF", "VISITOR_INFO1_LIVE"])  # never signed in
+    capture_launches(tmp_path, monkeypatch, process=FakeProcess(exits_after=10**9))
+
+    capturer = CdpSessionCapturer(profile)
+    assert capturer._await_sign_in(deadline=time.monotonic() + 0.2) is False
 
 
 def test_sign_in_never_exposes_a_debug_port(tmp_path, monkeypatch):

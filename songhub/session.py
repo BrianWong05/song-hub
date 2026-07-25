@@ -15,9 +15,11 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterable, Sequence
@@ -30,6 +32,7 @@ YOUTUBE_URL = "https://www.youtube.com"
 # a signed-in YouTube session sets at least one of these
 AUTH_COOKIE_NAMES = frozenset({"SID", "SAPISID", "__Secure-1PSID", "__Secure-3PSID", "LOGIN_INFO"})
 SIGNIN_TIMEOUT_SECONDS = 300.0
+SIGNIN_POLL_SECONDS = 2.0
 RENEWAL_TIMEOUT_SECONDS = 60.0
 CHROME_MISSING_DETAIL = "找不到 Google Chrome，請先安裝後再登入 YouTube。"
 SIGNIN_FAILED_DETAIL = "關閉視窗後沒有偵測到登入狀態，請再試一次，並確認登入完成後才關閉視窗。"
@@ -255,16 +258,56 @@ class CdpSessionCapturer:
             deadline = max(deadline, time.monotonic() + RENEWAL_TIMEOUT_SECONDS)
         return self._read_session(cookies_path, deadline)
 
+    def _profile_cookie_names(self) -> set[str]:
+        """YouTube cookie names in the profile's own database, while Chrome runs.
+
+        Names only — `encrypted_value` is never read, which is also why this works
+        on Windows, where App-Bound Encryption blocks reading cookie *values* but
+        not the names beside them.
+        """
+        databases = sorted(self.profile_dir.rglob("Cookies"),
+                           key=lambda path: path.stat().st_mtime, reverse=True)
+        if not databases:
+            return set()
+        source = databases[0]
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                copy = Path(directory) / "Cookies"
+                shutil.copy(source, copy)  # Chrome holds a lock on the original
+                for suffix in ("-wal", "-shm"):  # unflushed writes live here
+                    beside = source.with_name(source.name + suffix)
+                    if beside.exists():
+                        shutil.copy(beside, copy.with_name(copy.name + suffix))
+                connection = sqlite3.connect(copy)
+                try:
+                    rows = connection.execute(
+                        "SELECT name FROM cookies WHERE host_key LIKE '%youtube.com'"
+                    ).fetchall()
+                finally:
+                    connection.close()
+            return {str(row[0]) for row in rows}
+        except (OSError, sqlite3.Error):
+            return set()
+
     def _await_sign_in(self, deadline: float) -> bool:
-        """Open a plain Chrome and wait for the operator to close it."""
+        """Open a plain Chrome and wait until it holds a signed-in session.
+
+        Watching the profile database rather than the process is deliberate: on
+        macOS, closing the last Chrome window does not quit Chrome, so waiting for
+        the process to exit would hang until the timeout no matter what the
+        operator did.
+        """
         process = self._process = self._launch(debug_port=False, headless=False)
         try:
             while time.monotonic() < deadline:
+                if is_signed_in(self._profile_cookie_names()):
+                    return True  # detected live; no need to ask them to quit Chrome
                 if process.poll() is not None:
-                    return True  # window closed: whatever happened, happened
-                time.sleep(0.5)
+                    return True  # they quit anyway — let the read phase judge
+                time.sleep(SIGNIN_POLL_SECONDS)
             return False
         finally:
+            # Chrome must release the profile before the read phase can claim it
             self._shut_down(process)
             self._process = None
 
